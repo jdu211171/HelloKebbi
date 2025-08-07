@@ -1,5 +1,5 @@
 ENVIRONMENT CONTEXT
-We use Bun for package management. Command suggestions and installation examples should use Bun.
+We use JDK 11 for this project, not JDK 8 or JDK 17. Ensure all code is compatible with JDK 11.
 
 MODIFICATION SCOPE
 Modify only the parts of the code directly related to the request.
@@ -8,7 +8,7 @@ PRESERVATION
 Preserve all formatting and original names. Retain comments, annotations and documentation verbatim unless explicitly requested otherwise.
 
 ERROR HANDLING
-After making modifications, run bun run check-errors to check for TypeScript errors and fix any issues before finalizing the code output. Additional error‑checking steps are not required.
+After making modifications, check for errors and fix any issues before finalizing the code output.
 
 OUTPUT FORMAT
 If modifications are applied, output the complete code so it can be easily copied and pasted.
@@ -28,7 +28,8 @@ TODO.md as development log
 
 Session start checklist
 
-1. Open docs/TODO.md to review the current state and development log.
+1. Open TODO.md to review the current state and development log.
+1. Open TODO.md to review the current state and development log.
 2. Run git status to view uncommitted changes.
 3. Execute code‑tracking commands (see Maintenance section).
 4. Review recent commits with git log --oneline -5.
@@ -61,7 +62,7 @@ Code quality standards
 
 Debugging and logging
 
-1. Remove console.log statements before committing.
+1. Remove log statements before committing.
 2. Clean up all debug output before production.
 
 Folder structure documentation

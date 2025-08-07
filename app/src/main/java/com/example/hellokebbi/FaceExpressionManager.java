@@ -88,30 +88,30 @@ public class FaceExpressionManager {
     
     private void initializeFaceExpressions() {
         // Happy expressions
-        faceExpressions.put("happy", new FaceExpression("000_P5_HeadHappy01", true, 3000, true));
-        faceExpressions.put("very_happy", new FaceExpression("000_P5_HeadHappy02", true, 3000, true));
-        faceExpressions.put("laugh", new FaceExpression("666_PE_OperaFace", true, 4000, true));
+        faceExpressions.put("happy", new FaceExpression("000_P5_HeadHappy01", true, 5000, false));
+        faceExpressions.put("very_happy", new FaceExpression("000_P5_HeadHappy02", true, 5000, false));
+        faceExpressions.put("laugh", new FaceExpression("666_PE_OperaFace", true, 5000, false));
         
         // Sad expressions
-        faceExpressions.put("sad", new FaceExpression("001_S2_Sad", true, 3000, true));
-        faceExpressions.put("very_sad", new FaceExpression("000_P5_HeadSad_A", true, 3000, true));
+        faceExpressions.put("sad", new FaceExpression("001_S2_Sad", true, 5000, false));
+        faceExpressions.put("very_sad", new FaceExpression("000_P5_HeadSad_A", true, 5000, false));
         
         // Shy expressions
-        faceExpressions.put("shy", new FaceExpression("000_P5_HeadShy_A", true, 3000, true));
-        faceExpressions.put("shy_hide", new FaceExpression("000_P5_HeadShy_B", true, 3000, true));
+        faceExpressions.put("shy", new FaceExpression("000_P5_HeadShy_A", true, 5000, false));
+        faceExpressions.put("shy_hide", new FaceExpression("000_P5_HeadShy_B", true, 5000, false));
         
         // Other expressions
-        faceExpressions.put("hide", new FaceExpression("000_P5_HeadHide_A", true, 2000, true));
-        faceExpressions.put("think", new FaceExpression("666_BA_TurnHead", false, 2000, false));
-        faceExpressions.put("surprised", new FaceExpression("666_SA_Shocked", true, 2000, true));
-        faceExpressions.put("angry", new FaceExpression("000_J3_MonkeyYellS", true, 3000, true));
-        faceExpressions.put("grimace", new FaceExpression("001_J1_Grimace", true, 2000, true));
+        faceExpressions.put("hide", new FaceExpression("000_P5_HeadHide_A", true, 3000, true));
+        faceExpressions.put("think", new FaceExpression("666_BA_TurnHead", true, 5000, false));
+        faceExpressions.put("surprised", new FaceExpression("666_SA_Shocked", true, 5000, false));
+        faceExpressions.put("angry", new FaceExpression("000_J3_MonkeyYellS", true, 5000, false));
+        faceExpressions.put("grimace", new FaceExpression("001_J1_Grimace", true, 5000, false));
         
         // Face-specific animations from motion list
-        faceExpressions.put("shrink", new FaceExpression("666_PE_Shrink", true, 2000, true));
-        faceExpressions.put("fear", new FaceExpression("666_EM_Fear01", true, 2500, true));
-        faceExpressions.put("disdain", new FaceExpression("666_EM_Disdain", true, 2500, true));
-        faceExpressions.put("curse", new FaceExpression("666_EM_Curse", true, 2000, true));
+        faceExpressions.put("shrink", new FaceExpression("666_PE_Shrink", true, 5000, false));
+        faceExpressions.put("fear", new FaceExpression("666_EM_Fear01", true, 5000, false));
+        faceExpressions.put("disdain", new FaceExpression("666_EM_Disdain", true, 5000, false));
+        faceExpressions.put("curse", new FaceExpression("666_EM_Curse", true, 5000, false));
         
         // Window control expressions
         faceExpressions.put("show_face", new FaceExpression(null, true, 0, false));
@@ -185,7 +185,7 @@ public class FaceExpressionManager {
             try {
                 if (faceExp.showWindow) {
                     // Show window on robot face
-                    robotAPI.showWindow(false); // false = show on robot face
+                    robotAPI.showWindow(true); // true = show on robot face
                 } else if (expression.name.equals("hide_face")) {
                     robotAPI.hideWindow(true);
                 }
@@ -201,10 +201,10 @@ public class FaceExpressionManager {
                     Thread.sleep(faceExp.duration);
                 }
                 
-                // Auto hide if needed
-                if (faceExp.autoHide) {
-                    robotAPI.hideWindow(true);
-                }
+                // Auto hide if needed (commented out to keep face visible)
+                // if (faceExp.autoHide) {
+                //     robotAPI.hideWindow(true);
+                // }
                 
             } catch (Exception e) {
                 Log.e(TAG, "Error showing expression", e);
@@ -250,7 +250,7 @@ public class FaceExpressionManager {
         if (robotAPI != null && robotAPI.isKiWiServiceReady()) {
             try {
                 // Show window on face
-                robotAPI.showWindow(false);
+                robotAPI.showWindow(true);
                 Log.d(TAG, "Showing custom face window");
             } catch (Exception e) {
                 Log.e(TAG, "Error showing custom face", e);

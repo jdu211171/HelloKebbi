@@ -1,17 +1,11 @@
 package com.example.hellokebbi;
 
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.recyclerview.widget.GridLayoutManager;
-import androidx.recyclerview.widget.RecyclerView;
 
 import android.content.Intent;
 import android.os.Bundle;
-import android.text.Editable;
-import android.text.TextWatcher;
 import android.view.View;
 import android.widget.Button;
-import android.widget.EditText;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import com.nuwarobotics.service.IClientId;
@@ -21,15 +15,17 @@ import com.nuwarobotics.service.agent.RobotEventListener;
 public class MainActivity extends AppCompatActivity {
 
     private NuwaRobotAPI mRobot;
-    private RecyclerView motionGrid;
-    private MotionAdapter motionAdapter;
-    private Button stopAllButton;
-    private Button refreshButton;
+    private Button leftHandButton;
+    private Button bothHandsButton;
+    private Button rightHandButton;
     private Button openAIButton;
-    private Button faceExpressionButton;
-    private TextView motionCountText;
-    private EditText searchMotions;
     private boolean isSDKReady = false;
+    private String currentlyPlayingMotion = null;
+    
+    // Motion names for the three gestures
+    private static final String LEFT_HAND_MOTION = "888_ML_Lhandshake_08"; // Left handshake motion
+    private static final String BOTH_HANDS_MOTION = "666_RE_Bye"; // Goodbye wave motion
+    private static final String RIGHT_HAND_MOTION = "666_RE_Hello"; // Hello wave motion
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -37,13 +33,10 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
 
         // Initialize views
-        motionGrid = findViewById(R.id.motionGrid);
-        stopAllButton = findViewById(R.id.stopAllButton);
-        refreshButton = findViewById(R.id.refreshButton);
+        leftHandButton = findViewById(R.id.leftHandButton);
+        bothHandsButton = findViewById(R.id.bothHandsButton);
+        rightHandButton = findViewById(R.id.rightHandButton);
         openAIButton = findViewById(R.id.openAIButton);
-        faceExpressionButton = findViewById(R.id.faceExpressionButton);
-        motionCountText = findViewById(R.id.motionCountText);
-        searchMotions = findViewById(R.id.searchMotions);
 
         // Initialize Nuwa Robot API
         try {
@@ -59,7 +52,7 @@ public class MainActivity extends AppCompatActivity {
                     isSDKReady = true;
                     runOnUiThread(() -> {
                         Toast.makeText(MainActivity.this, "Nuwa SDK Ready!", Toast.LENGTH_SHORT).show();
-                        setupMotionGrid();
+                        enableGestureButtons(true);
 
                         // Test Java 11 features
                         testJava11Features();
@@ -98,9 +91,8 @@ public class MainActivity extends AppCompatActivity {
                     android.util.Log.d("MainActivity", "Motion completed: " + motion);
                     runOnUiThread(() -> {
                         Toast.makeText(MainActivity.this, "Completed: " + motion, Toast.LENGTH_SHORT).show();
-                        if (motionAdapter != null) {
-                            motionAdapter.onMotionComplete(motion);
-                        }
+                        currentlyPlayingMotion = null;
+                        enableGestureButtons(true);
                     });
 
                     // Hide window after motion completes (required when autoFadeIn is true)
@@ -137,18 +129,11 @@ public class MainActivity extends AppCompatActivity {
                                 break;
                         }
 
-                        // Show detailed error with last attempted motion
-                        if (motionAdapter != null) {
-                            String lastMotion = motionAdapter.getLastAttemptedMotion();
-                            errorMsg += "\nMotion: " + lastMotion;
-                        }
-
                         Toast.makeText(MainActivity.this, errorMsg, Toast.LENGTH_LONG).show();
 
-                        // Reset adapter state on error
-                        if (motionAdapter != null) {
-                            motionAdapter.onMotionComplete("");
-                        }
+                        // Reset state on error
+                        currentlyPlayingMotion = null;
+                        enableGestureButtons(true);
                     });
 
                     // Hide window on error (required when autoFadeIn is true)
@@ -222,142 +207,96 @@ public class MainActivity extends AppCompatActivity {
                          Toast.LENGTH_LONG).show();
         }
 
-        // Set up UI even if SDK isn't ready yet
-        setupMotionGrid();
-
-        // Set up stop button
-        stopAllButton.setOnClickListener(v -> {
-            if (motionAdapter != null) {
-                motionAdapter.stopAllMotions();
-            }
-        });
-
-        // Set up refresh button
-        refreshButton.setOnClickListener(v -> {
-            Toast.makeText(this, "Refreshing motion list...", Toast.LENGTH_SHORT).show();
-            loadRobotMotions();
-        });
+        // Set up gesture buttons
+        setupGestureButtons();
 
         // Set up OpenAI button
         openAIButton.setOnClickListener(v -> {
             Intent intent = new Intent(MainActivity.this, OpenAIActivity.class);
             startActivity(intent);
         });
+    }
 
-        // Set up Face Expression button
-        faceExpressionButton.setOnClickListener(v -> {
-            Intent intent = new Intent(MainActivity.this, FaceExpressionActivity.class);
-            startActivity(intent);
+    /**
+     * Set up the three gesture buttons
+     */
+    private void setupGestureButtons() {
+        // Initially disable buttons until SDK is ready
+        enableGestureButtons(false);
+
+        // Left hand button
+        leftHandButton.setOnClickListener(v -> {
+            playMotion(LEFT_HAND_MOTION, "Left Hand");
+        });
+
+        // Both hands button
+        bothHandsButton.setOnClickListener(v -> {
+            playMotion(BOTH_HANDS_MOTION, "Both Hands");
+        });
+
+        // Right hand button
+        rightHandButton.setOnClickListener(v -> {
+            playMotion(RIGHT_HAND_MOTION, "Right Hand");
         });
     }
 
     /**
-     * Set up the motion grid RecyclerView
+     * Play a motion with the given name
      */
-    private void setupMotionGrid() {
-        // Set up GridLayoutManager with 2 columns for better readability
-        GridLayoutManager layoutManager = new GridLayoutManager(this, 2);
-        motionGrid.setLayoutManager(layoutManager);
+    private void playMotion(String motionName, String description) {
+        if (!isRobotReady()) {
+            Toast.makeText(this, "Robot not ready", Toast.LENGTH_SHORT).show();
+            return;
+        }
 
-        // Try to load real motion list from robot
-        loadRobotMotions();
-    }
-
-    /**
-     * Load actual motion list from robot
-     */
-    private void loadRobotMotions() {
-        if (mRobot != null && mRobot.isKiWiServiceReady()) {
-            try {
-                // Get actual motion list from robot
-                java.util.List<String> motionList = mRobot.getMotionList();
-
-                if (motionList != null && !motionList.isEmpty()) {
-                    android.util.Log.d("MainActivity", "Loaded " + motionList.size() + " motions from robot");
-
-                    // Log all motion names for debugging
-                    android.util.Log.d("MainActivity", "=== ALL MOTIONS ===");
-                    for (int i = 0; i < motionList.size(); i++) {
-                        android.util.Log.d("MainActivity", "Motion " + (i + 1) + ": " + motionList.get(i));
-                    }
-                    android.util.Log.d("MainActivity", "=== END MOTIONS ===");
-
-                    // Update motion count display
-                    motionCountText.setText("Total: " + motionList.size() + " motions");
-
-                    // Create adapter with real motion list
-                    motionAdapter = new MotionAdapter(this, mRobot, motionList);
-                    motionGrid.setAdapter(motionAdapter);
-
-                    // Setup search functionality
-                    setupSearch(motionList);
-
-                    Toast.makeText(this, "Loaded " + motionList.size() + " robot motions",
-                                 Toast.LENGTH_SHORT).show();
-                } else {
-                    android.util.Log.w("MainActivity", "Motion list is empty, using default motions");
-                    useDefaultMotions();
-                }
-            } catch (Exception e) {
-                android.util.Log.e("MainActivity", "Error loading motion list", e);
-                useDefaultMotions();
+        try {
+            // Stop any currently playing motion
+            if (currentlyPlayingMotion != null) {
+                mRobot.motionStop(true);
+                Thread.sleep(100); // Small delay to ensure stop completes
             }
-        } else {
-            android.util.Log.w("MainActivity", "Robot not ready, using default motions");
-            useDefaultMotions();
+
+            // Play the new motion
+            mRobot.motionPlay(motionName, true);
+            currentlyPlayingMotion = motionName;
+
+            // Disable buttons while playing
+            enableGestureButtons(false);
+
+            Toast.makeText(this, "Playing: " + description, Toast.LENGTH_SHORT).show();
+            android.util.Log.d("MainActivity", "Playing motion: " + motionName);
+
+        } catch (Exception e) {
+            Toast.makeText(this, "Error playing motion: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            android.util.Log.e("MainActivity", "Error playing motion", e);
+            currentlyPlayingMotion = null;
+            enableGestureButtons(true);
         }
     }
 
     /**
-     * Use default motions when robot motions can't be loaded
+     * Stop the currently playing motion
      */
-    private void useDefaultMotions() {
-        // Update motion count display
-        motionCountText.setText("Using default motion (SDK not ready)");
-
-        // Create adapter with default/test motions
-        motionAdapter = new MotionAdapter(this, mRobot);
-        motionGrid.setAdapter(motionAdapter);
-
-        // Add item decoration for spacing (optional)
-        motionGrid.setHasFixedSize(true);
+    private void stopMotion() {
+        if (mRobot != null && mRobot.isKiWiServiceReady()) {
+            try {
+                mRobot.motionStop(true);
+                currentlyPlayingMotion = null;
+                enableGestureButtons(true);
+                Toast.makeText(this, "Motion stopped", Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "Error stopping motion: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     /**
-     * Setup search functionality for motion list
+     * Enable or disable gesture buttons
      */
-    private void setupSearch(final java.util.List<String> allMotions) {
-        searchMotions.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {}
-
-            @Override
-            public void afterTextChanged(Editable s) {
-                String searchText = s.toString().toLowerCase().trim();
-
-                if (searchText.isEmpty()) {
-                    // Show all motions
-                    motionAdapter = new MotionAdapter(MainActivity.this, mRobot, allMotions);
-                    motionGrid.setAdapter(motionAdapter);
-                    motionCountText.setText("Total: " + allMotions.size() + " motions");
-                } else {
-                    // Filter motions
-                    java.util.List<String> filteredMotions = new java.util.ArrayList<>();
-                    for (String motion : allMotions) {
-                        if (motion.toLowerCase().contains(searchText)) {
-                            filteredMotions.add(motion);
-                        }
-                    }
-
-                    motionAdapter = new MotionAdapter(MainActivity.this, mRobot, filteredMotions);
-                    motionGrid.setAdapter(motionAdapter);
-                    motionCountText.setText("Showing: " + filteredMotions.size() + " of " + allMotions.size() + " motions");
-                }
-            }
-        });
+    private void enableGestureButtons(boolean enabled) {
+        leftHandButton.setEnabled(enabled && isSDKReady);
+        bothHandsButton.setEnabled(enabled && isSDKReady);
+        rightHandButton.setEnabled(enabled && isSDKReady);
     }
 
     @Override
@@ -377,9 +316,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onDestroy() {
         super.onDestroy();
         // Stop all motions before releasing
-        if (motionAdapter != null) {
-            motionAdapter.stopAllMotions();
-        }
+        stopMotion();
 
         // Release robot resources
         if (mRobot != null) {

@@ -28,6 +28,10 @@
         <activity android:name=".OpenAIActivity"
             android:exported="false"
             android:label="OpenAI Assistant" />
+            
+        <activity android:name=".FaceExpressionActivity"
+            android:exported="false"
+            android:label="Face Expressions" />
     </application>
 
 </manifest>
