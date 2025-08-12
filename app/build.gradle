@@ -26,6 +26,9 @@ android {
         versionName "1.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+
+        // OpenAI API Key - Replace with your actual key
+        buildConfigField "String", "OPENAI_API_KEY", "\"REDACTED\""
     }
 
     buildTypes {
@@ -38,12 +41,22 @@ android {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
     }
-    
+
+    buildFeatures {
+        buildConfig true
+    }
+
     packagingOptions {
         resources {
             pickFirsts += ['com/nuwarobotics/service/agent/IKiwiAgentCallback.aidl',
                            'com/nuwarobotics/service/agent/IKiwiAgent.aidl',
-                           'mozilla/public-suffix-list.txt']
+                           'mozilla/public-suffix-list.txt',
+                           'META-INF/DEPENDENCIES',
+                           'META-INF/LICENSE',
+                           'META-INF/LICENSE.txt',
+                           'META-INF/NOTICE',
+                           'META-INF/NOTICE.txt']
+            excludes += ['META-INF/INDEX.LIST']
         }
     }
 }
@@ -56,6 +69,11 @@ dependencies {
     // Network operations and JSON handling
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'org.json:json:20230227'
+
+    // OpenAI Realtime API support
+    implementation 'com.theokanning.openai-gpt3-java:service:0.18.2'
+    // WebRTC for Android - using a more recent and available version
+    implementation 'io.github.webrtc-sdk:android:104.5112.09'
 
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'

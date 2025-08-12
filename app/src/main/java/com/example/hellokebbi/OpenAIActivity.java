@@ -1,6 +1,7 @@
 package com.example.hellokebbi;
 
 import android.os.Bundle;
+import android.view.MenuItem;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
@@ -19,9 +20,6 @@ import com.nuwarobotics.service.agent.VoiceEventListener;
  */
 public class OpenAIActivity extends AppCompatActivity {
     
-    // IMPORTANT: Replace with your actual OpenAI API key
-    private static final String OPENAI_API_KEY = "YOUR_OPENAI_API_KEY_HERE";
-    
     private NuwaRobotAPI mRobot;
     private OpenAIRobotHelper openAIHelper;
     
@@ -34,6 +32,13 @@ public class OpenAIActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_openai);
+        
+        // Enable back button in action bar
+        if (getSupportActionBar() != null) {
+            getSupportActionBar().setDisplayHomeAsUpEnabled(true);
+            getSupportActionBar().setDisplayShowHomeEnabled(true);
+            getSupportActionBar().setTitle("OpenAI Assistant");
+        }
         
         // Initialize views
         messageInput = findViewById(R.id.messageInput);
@@ -73,7 +78,7 @@ public class OpenAIActivity extends AppCompatActivity {
                         sendButton.setEnabled(true);
                         
                         // Initialize OpenAI helper with context for face expressions
-                        openAIHelper = new OpenAIRobotHelper(OpenAIActivity.this, OPENAI_API_KEY, mRobot);
+                        openAIHelper = new OpenAIRobotHelper(OpenAIActivity.this, BuildConfig.OPENAI_API_KEY, mRobot);
                         
                         // Test robot with greeting
                         if (mRobot != null && mRobot.isKiWiServiceReady()) {
@@ -212,6 +217,16 @@ public class OpenAIActivity extends AppCompatActivity {
                 });
             }
         });
+    }
+    
+    @Override
+    public boolean onOptionsItemSelected(MenuItem item) {
+        // Handle action bar back button
+        if (item.getItemId() == android.R.id.home) {
+            onBackPressed();
+            return true;
+        }
+        return super.onOptionsItemSelected(item);
     }
     
     @Override

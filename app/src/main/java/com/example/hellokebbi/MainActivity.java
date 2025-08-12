@@ -19,6 +19,7 @@ public class MainActivity extends AppCompatActivity {
     private Button bothHandsButton;
     private Button rightHandButton;
     private Button openAIButton;
+    private Button realtimeButton;
     private boolean isSDKReady = false;
     private String currentlyPlayingMotion = null;
     
@@ -37,6 +38,7 @@ public class MainActivity extends AppCompatActivity {
         bothHandsButton = findViewById(R.id.bothHandsButton);
         rightHandButton = findViewById(R.id.rightHandButton);
         openAIButton = findViewById(R.id.openAIButton);
+        realtimeButton = findViewById(R.id.realtimeButton);
 
         // Initialize Nuwa Robot API
         try {
@@ -213,6 +215,12 @@ public class MainActivity extends AppCompatActivity {
         // Set up OpenAI button
         openAIButton.setOnClickListener(v -> {
             Intent intent = new Intent(MainActivity.this, OpenAIActivity.class);
+            startActivity(intent);
+        });
+        
+        // Set up Realtime button
+        realtimeButton.setOnClickListener(v -> {
+            Intent intent = new Intent(MainActivity.this, RealtimeActivity.class);
             startActivity(intent);
         });
     }
