@@ -574,7 +574,6 @@ public class RealtimeRobotHelper {
             "888_ML_Nod_21",          // Nodding
             "888_ML_Thinksol_21",     // Thinking
             "888_ML_Openarm_11",      // Open arms
-            "666_LE_ListenSong",      // Listening
             "888_ML_Explain_13"       // Explaining
         };
         

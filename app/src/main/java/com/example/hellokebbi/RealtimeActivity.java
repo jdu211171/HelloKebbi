@@ -389,10 +389,7 @@ public class RealtimeActivity extends AppCompatActivity {
             statusText.setText("Listening... Speak now!");
             conversationText.setText("🎤 Listening to you...");
             
-            // Visual feedback for listening state
-            if (mRobot != null && mRobot.isKiWiServiceReady()) {
-                mRobot.motionPlay("666_LE_ListenSong", false); // Non-blocking listen gesture
-            }
+            // Visual feedback gesture removed per spec (no auto 'listen to song')
             
             // Clear previous response
             currentResponse.setLength(0);
