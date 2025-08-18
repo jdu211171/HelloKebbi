@@ -178,7 +178,7 @@ public class RealtimeRobotHelper {
         sessionConfig = new HashMap<>();
         sessionConfig.put("model", "gpt-4o-realtime-preview-2024-10-01");
         sessionConfig.put("voice", "alloy");
-        sessionConfig.put("instructions", "You are a friendly robot assistant named Kebbi. Respond naturally in conversation. Use tools frequently to add gestures and expressions during responses. Be expressive and animated.");
+        sessionConfig.put("instructions", "あなたはKebbiという親しみやすいロボットアシスタントです。必ず日本語だけで丁寧に回答してください。ユーザーが英語など他言語で話しても、日本語で要約・説明して返答します。英単語やフレーズを不要に混在させないでください。会話は自然体で、適切にジェスチャーや表情を組み合わせてください。");
         sessionConfig.put("tools", toolDefinitions);
         
         // Enable audio input and output for speech-to-speech
@@ -199,7 +199,7 @@ public class RealtimeRobotHelper {
         Map<String, Object> transcriptionCfg = new HashMap<>();
         transcriptionCfg.put("model", "whisper-1");
         sessionConfig.put("input_audio_transcription", transcriptionCfg);
-        sessionConfig.put("temperature", 0.8);
+        sessionConfig.put("temperature", 0.6);
     }
     
     /**
@@ -499,6 +499,13 @@ public class RealtimeRobotHelper {
                 if (conversationState == ConversationState.RESPONDING) {
                     conversationState = ConversationState.IDLE;
                 }
+                // Log output language after playback is done
+                String outText = assistantTextBuffer.toString();
+                if (!outText.isEmpty()) {
+                    String outLang = detectLanguageSimple(outText);
+                    Log.d(TAG, "Detected output language: " + outLang + ", text='" + outText + "'");
+                }
+                assistantTextBuffer.setLength(0);
             } catch (InterruptedException e) {
                 Log.e(TAG, "Interrupted while stopping audio", e);
             }
@@ -589,6 +596,9 @@ public class RealtimeRobotHelper {
             String textDelta = event.getString("delta");
             Log.d(TAG, "Text delta received: '" + textDelta + "'");
             
+            // Accumulate assistant output for language logging
+            assistantTextBuffer.append(textDelta);
+
             if (responseCallback != null) {
                 responseCallback.onTextDelta(textDelta);
             }
@@ -598,6 +608,27 @@ public class RealtimeRobotHelper {
     }
     
     private StringBuilder transcriptBuffer = new StringBuilder();
+    private StringBuilder assistantTextBuffer = new StringBuilder();
+
+    // Simple language detector (JA vs non-JA) for logging
+    private String detectLanguageSimple(String text) {
+        if (text == null || text.isEmpty()) return "und";
+        int ja = 0; int en = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if ((c >= '\u3040' && c <= '\u309F') || // Hiragana
+                (c >= '\u30A0' && c <= '\u30FF') || // Katakana
+                (c >= '\u4E00' && c <= '\u9FFF')) { // CJK Unified
+                ja++;
+            } else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+                en++;
+            }
+        }
+        int total = ja + en;
+        if (total == 0) return "und";
+        double ratio = (double) ja / (double) total;
+        return ratio >= 0.5 ? "ja" : "non-ja";
+    }
     
     /**
      * Handle audio transcript delta events
@@ -624,6 +655,8 @@ public class RealtimeRobotHelper {
     private void handleAudioTranscriptDone(JSONObject event) throws JSONException {
         String fullTranscript = transcriptBuffer.toString();
         Log.d(TAG, "Audio transcript complete: " + fullTranscript);
+        String inLang = detectLanguageSimple(fullTranscript);
+        Log.d(TAG, "Detected input language: " + inLang);
         
         // Don't use TTS - we're playing OpenAI's audio directly
         // Just clear the transcript buffer
