@@ -1,12 +1,18 @@
 package com.example.hellokebbi;
 
-import androidx.appcompat.app.AppCompatActivity;
-
-import android.content.Intent;
+import android.Manifest;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 
 import com.nuwarobotics.service.IClientId;
 import com.nuwarobotics.service.agent.NuwaRobotAPI;
@@ -15,18 +21,19 @@ import com.nuwarobotics.service.agent.RobotEventListener;
 public class MainActivity extends AppCompatActivity {
 
     private NuwaRobotAPI mRobot;
-    private Button leftHandButton;
-    private Button bothHandsButton;
-    private Button rightHandButton;
-    private Button openAIButton;
-    private Button realtimeButton;
-    private boolean isSDKReady = false;
-    private String currentlyPlayingMotion = null;
+    private RealtimeRobotHelper realtimeHelper;
     
-    // Motion names for the three gestures
-    private static final String LEFT_HAND_MOTION = "888_ML_Lhandshake_08"; // Left handshake motion
-    private static final String BOTH_HANDS_MOTION = "666_RE_Bye"; // Goodbye wave motion
-    private static final String RIGHT_HAND_MOTION = "666_RE_Hello"; // Hello wave motion
+    private EditText messageInput;
+    private Button sendButton;
+    private Button connectButton;
+    private Button voiceButton;
+    private TextView responseText;
+    private TextView statusText;
+    private TextView conversationText;
+    
+    private StringBuilder currentResponse = new StringBuilder();
+    private static final int PERMISSION_REQUEST_RECORD_AUDIO = 1;
+    private boolean isSDKReady = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -34,11 +41,48 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
 
         // Initialize views
-        leftHandButton = findViewById(R.id.leftHandButton);
-        bothHandsButton = findViewById(R.id.bothHandsButton);
-        rightHandButton = findViewById(R.id.rightHandButton);
-        openAIButton = findViewById(R.id.openAIButton);
-        realtimeButton = findViewById(R.id.realtimeButton);
+        messageInput = findViewById(R.id.messageInput);
+        sendButton = findViewById(R.id.sendButton);
+        responseText = findViewById(R.id.responseText);
+        statusText = findViewById(R.id.statusText);
+        connectButton = findViewById(R.id.connectButton);
+        voiceButton = findViewById(R.id.voiceButton);
+        conversationText = findViewById(R.id.conversationText);
+        
+        // Set up connect button
+        connectButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                connectButton.setEnabled(false);
+                connectToRealtimeAPI();
+            }
+        });
+        
+        // Set up voice button
+        voiceButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                voiceButton.setEnabled(false);
+                voiceButton.postDelayed(() -> voiceButton.setEnabled(true), 500);
+                toggleVoiceInput();
+            }
+        });
+        
+        // Set up send button
+        sendButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sendMessageToRealtime();
+            }
+        });
+        
+        // Initially disable send and voice buttons until connected
+        sendButton.setEnabled(false);
+        voiceButton.setEnabled(false);
+        statusText.setText("Initializing robot...");
+        
+        // Request audio permission
+        requestAudioPermission();
 
         // Initialize Nuwa Robot API
         try {
@@ -53,22 +97,41 @@ public class MainActivity extends AppCompatActivity {
                     // SDK is ready
                     isSDKReady = true;
                     runOnUiThread(() -> {
-                        Toast.makeText(MainActivity.this, "Nuwa SDK Ready!", Toast.LENGTH_SHORT).show();
-                        enableGestureButtons(true);
-
-                        // Test Java 11 features
-                        testJava11Features();
+                        Log.d("MainActivity", "Robot ready, initializing RealtimeRobotHelper");
+                        statusText.setText("Robot ready! Connect to Realtime API to start.");
+                        connectButton.setEnabled(true);
+                        
+                        // Initialize Realtime helper
+                        realtimeHelper = new RealtimeRobotHelper(
+                            MainActivity.this, 
+                            BuildConfig.OPENAI_API_KEY, 
+                            mRobot
+                        );
+                        Log.d("MainActivity", "RealtimeRobotHelper initialized");
+                        
+                        // Welcome gesture
+                        if (mRobot != null && mRobot.isKiWiServiceReady()) {
+                            mRobot.motionPlay("888_ML_Openarm_11", false);
+                        }
                     });
                 }
 
                 @Override
                 public void onWikiServiceStop() {
                     isSDKReady = false;
+                    runOnUiThread(() -> {
+                        statusText.setText("Robot service stopped");
+                        sendButton.setEnabled(false);
+                    });
                 }
 
                 @Override
                 public void onWikiServiceCrash() {
                     isSDKReady = false;
+                    runOnUiThread(() -> {
+                        statusText.setText("Robot service crashed");
+                        sendButton.setEnabled(false);
+                    });
                 }
 
                 @Override
@@ -76,10 +139,7 @@ public class MainActivity extends AppCompatActivity {
 
                 @Override
                 public void onStartOfMotionPlay(String motion) {
-                    android.util.Log.d("MainActivity", "Motion started: " + motion);
-                    runOnUiThread(() -> {
-                        Toast.makeText(MainActivity.this, "Started: " + motion, Toast.LENGTH_SHORT).show();
-                    });
+                    runOnUiThread(() -> statusText.setText("Playing: " + motion));
                 }
 
                 @Override
@@ -90,13 +150,8 @@ public class MainActivity extends AppCompatActivity {
 
                 @Override
                 public void onCompleteOfMotionPlay(String motion) {
-                    android.util.Log.d("MainActivity", "Motion completed: " + motion);
-                    runOnUiThread(() -> {
-                        Toast.makeText(MainActivity.this, "Completed: " + motion, Toast.LENGTH_SHORT).show();
-                        currentlyPlayingMotion = null;
-                        enableGestureButtons(true);
-                    });
-
+                    runOnUiThread(() -> statusText.setText("Motion complete: " + motion));
+                    
                     // Hide window after motion completes (required when autoFadeIn is true)
                     if (mRobot != null) {
                         mRobot.hideWindow(true);
@@ -108,36 +163,8 @@ public class MainActivity extends AppCompatActivity {
 
                 @Override
                 public void onErrorOfMotionPlay(int errorCode) {
-                    android.util.Log.e("MainActivity", "Motion error code: " + errorCode);
-                    runOnUiThread(() -> {
-                        String errorMsg = "Motion Error: " + errorCode;
-                        switch (errorCode) {
-                            case 1:
-                                errorMsg += " (File not found)";
-                                android.util.Log.e("MainActivity", "Motion file not found!");
-                                break;
-                            case 2:
-                                errorMsg += " (Motion playing)";
-                                break;
-                            case 3:
-                                errorMsg += " (System error)";
-                                break;
-                            case 9999:
-                                errorMsg += " (Unknown error - check motion format)";
-                                android.util.Log.e("MainActivity", "Error 9999 - motion format may be incorrect");
-                                break;
-                            default:
-                                errorMsg += " (Undocumented error)";
-                                break;
-                        }
-
-                        Toast.makeText(MainActivity.this, errorMsg, Toast.LENGTH_LONG).show();
-
-                        // Reset state on error
-                        currentlyPlayingMotion = null;
-                        enableGestureButtons(true);
-                    });
-
+                    runOnUiThread(() -> statusText.setText("Motion error: " + errorCode));
+                    
                     // Hide window on error (required when autoFadeIn is true)
                     if (mRobot != null) {
                         mRobot.hideWindow(true);
@@ -145,15 +172,7 @@ public class MainActivity extends AppCompatActivity {
                 }
 
                 @Override
-                public void onPrepareMotion(boolean isPrepared, String motion, float duration) {
-                    if (isPrepared) {
-                        runOnUiThread(() -> {
-                            Toast.makeText(MainActivity.this,
-                                "Motion ready: " + motion + " (" + duration + "s)",
-                                Toast.LENGTH_SHORT).show();
-                        });
-                    }
-                }
+                public void onPrepareMotion(boolean isPrepared, String motion, float duration) {}
 
                 @Override
                 public void onTouchEvent(int type, int x) {}
@@ -208,103 +227,212 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, "Failed to initialize Nuwa SDK: " + e.getMessage(),
                          Toast.LENGTH_LONG).show();
         }
-
-        // Set up gesture buttons
-        setupGestureButtons();
-
-        // Set up OpenAI button
-        openAIButton.setOnClickListener(v -> {
-            Intent intent = new Intent(MainActivity.this, OpenAIActivity.class);
-            startActivity(intent);
-        });
-        
-        // Set up Realtime button
-        realtimeButton.setOnClickListener(v -> {
-            Intent intent = new Intent(MainActivity.this, RealtimeActivity.class);
-            startActivity(intent);
-        });
     }
 
-    /**
-     * Set up the three gesture buttons
-     */
-    private void setupGestureButtons() {
-        // Initially disable buttons until SDK is ready
-        enableGestureButtons(false);
-
-        // Left hand button
-        leftHandButton.setOnClickListener(v -> {
-            playMotion(LEFT_HAND_MOTION, "Left Hand");
-        });
-
-        // Both hands button
-        bothHandsButton.setOnClickListener(v -> {
-            playMotion(BOTH_HANDS_MOTION, "Both Hands");
-        });
-
-        // Right hand button
-        rightHandButton.setOnClickListener(v -> {
-            playMotion(RIGHT_HAND_MOTION, "Right Hand");
-        });
+    private void requestAudioPermission() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this,
+                    new String[]{Manifest.permission.RECORD_AUDIO},
+                    PERMISSION_REQUEST_RECORD_AUDIO);
+        }
     }
-
-    /**
-     * Play a motion with the given name
-     */
-    private void playMotion(String motionName, String description) {
-        if (!isRobotReady()) {
-            Toast.makeText(this, "Robot not ready", Toast.LENGTH_SHORT).show();
+    
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == PERMISSION_REQUEST_RECORD_AUDIO) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                Toast.makeText(this, "Microphone permission granted", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "Microphone permission required for voice chat", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+    
+    private void connectToRealtimeAPI() {
+        Log.d("MainActivity", "connectToRealtimeAPI called");
+        if (realtimeHelper == null) {
+            Log.e("MainActivity", "Realtime helper is null!");
+            Toast.makeText(this, "Realtime helper not initialized", Toast.LENGTH_SHORT).show();
             return;
         }
-
-        try {
-            // Stop any currently playing motion
-            if (currentlyPlayingMotion != null) {
-                mRobot.motionStop(true);
-                Thread.sleep(100); // Small delay to ensure stop completes
+        
+        Log.d("MainActivity", "Starting connection to Realtime API");
+        statusText.setText("Connecting to Realtime API...");
+        connectButton.setEnabled(false);
+        
+        realtimeHelper.connect(new RealtimeRobotHelper.ConnectionCallback() {
+            @Override
+            public void onConnected() {
+                runOnUiThread(() -> {
+                    statusText.setText("Connected! Tap the microphone to speak.");
+                    sendButton.setEnabled(true);
+                    voiceButton.setEnabled(true);
+                    connectButton.setText("Connected ✓");
+                    connectButton.setEnabled(false);
+                    conversationText.setText("Ready for conversation");
+                    
+                    // Play connected gesture
+                    if (mRobot != null && mRobot.isKiWiServiceReady()) {
+                        mRobot.motionPlay("joyH_Cheer", false);
+                    }
+                });
             }
-
-            // Play the new motion
-            mRobot.motionPlay(motionName, true);
-            currentlyPlayingMotion = motionName;
-
-            // Disable buttons while playing
-            enableGestureButtons(false);
-
-            Toast.makeText(this, "Playing: " + description, Toast.LENGTH_SHORT).show();
-            android.util.Log.d("MainActivity", "Playing motion: " + motionName);
-
-        } catch (Exception e) {
-            Toast.makeText(this, "Error playing motion: " + e.getMessage(), Toast.LENGTH_LONG).show();
-            android.util.Log.e("MainActivity", "Error playing motion", e);
-            currentlyPlayingMotion = null;
-            enableGestureButtons(true);
-        }
-    }
-
-    /**
-     * Stop the currently playing motion
-     */
-    private void stopMotion() {
-        if (mRobot != null && mRobot.isKiWiServiceReady()) {
-            try {
-                mRobot.motionStop(true);
-                currentlyPlayingMotion = null;
-                enableGestureButtons(true);
-                Toast.makeText(this, "Motion stopped", Toast.LENGTH_SHORT).show();
-            } catch (Exception e) {
-                Toast.makeText(this, "Error stopping motion: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            
+            @Override
+            public void onError(String error) {
+                runOnUiThread(() -> {
+                    statusText.setText("Connection failed: " + error);
+                    connectButton.setEnabled(true);
+                    Toast.makeText(MainActivity.this, 
+                        "Failed to connect: " + error, Toast.LENGTH_LONG).show();
+                });
             }
-        }
+        });
     }
-
-    /**
-     * Enable or disable gesture buttons
-     */
-    private void enableGestureButtons(boolean enabled) {
-        leftHandButton.setEnabled(enabled && isSDKReady);
-        bothHandsButton.setEnabled(enabled && isSDKReady);
-        rightHandButton.setEnabled(enabled && isSDKReady);
+    
+    private void sendMessageToRealtime() {
+        String message = messageInput.getText().toString().trim();
+        
+        if (message.isEmpty()) {
+            Toast.makeText(this, "Please enter a message", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        
+        if (realtimeHelper == null || !realtimeHelper.isConnected()) {
+            Toast.makeText(this, "Not connected to Realtime API", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        
+        // Clear previous response
+        currentResponse.setLength(0);
+        
+        // Disable send button while processing
+        sendButton.setEnabled(false);
+        statusText.setText("AI is responding...");
+        // No subtitles shown in UI
+        
+        // Send message to Realtime API
+        realtimeHelper.sendTextMessage(message, new RealtimeRobotHelper.ResponseCallback() {
+            @Override
+            public void onTextDelta(String text) { /* subtitles disabled */ }
+            
+            @Override
+            public void onResponseComplete() {
+                runOnUiThread(() -> {
+                    statusText.setText("Ready");
+                    sendButton.setEnabled(true);
+                    messageInput.setText("");
+                    
+                    // Don't use TTS - OpenAI's voice is already being played via AudioTrack
+                });
+            }
+            
+            @Override
+            public void onError(String error) {
+                runOnUiThread(() -> {
+                    statusText.setText("Error occurred");
+                    sendButton.setEnabled(true);
+                    
+                    // Play error motion
+                    if (mRobot != null && mRobot.isKiWiServiceReady()) {
+                        mRobot.motionPlay("888_ML_WOWBack_00", false);
+                    }
+                });
+            }
+            
+            @Override
+            public void onUserSpeaking(boolean isSpeaking) {
+                runOnUiThread(() -> {
+                    if (isSpeaking) {
+                        statusText.setText("Listening to you...");
+                    } else {
+                        statusText.setText("Processing your speech...");
+                    }
+                });
+            }
+        });
+    }
+    
+    private void toggleVoiceInput() {
+        if (realtimeHelper == null || !realtimeHelper.isConnected()) {
+            Toast.makeText(this, "Not connected to Realtime API", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        
+        if (realtimeHelper.isRecording()) {
+            // Stop recording
+            realtimeHelper.stopVoiceInput();
+            voiceButton.setText("🎤\nTap to Talk");
+            voiceButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF4CAF50));
+            statusText.setText("Processing...");
+            conversationText.setText("🤔 Thinking...");
+        } else {
+            // Check permission first
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) {
+                requestAudioPermission();
+                return;
+            }
+            
+            // Start recording with response callback
+            realtimeHelper.startVoiceInput();
+            voiceButton.setText("🔴 Listening...");
+            voiceButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFFF0000));
+            statusText.setText("Listening... Speak now!");
+            conversationText.setText("🎤 Listening to you...");
+            
+            // Visual feedback for listening state
+            if (mRobot != null && mRobot.isKiWiServiceReady()) {
+                mRobot.motionPlay("666_LE_ListenSong", false); // Non-blocking listen gesture
+            }
+            
+            // Clear previous response
+            currentResponse.setLength(0);
+            
+            // Set up response callback for voice input
+            realtimeHelper.setResponseCallback(new RealtimeRobotHelper.ResponseCallback() {
+                @Override
+                public void onTextDelta(String text) {
+                    runOnUiThread(() -> {
+                        // subtitles disabled; keep status only if desired
+                        statusText.setText("AI is speaking...");
+                    });
+                }
+                
+                @Override
+                public void onResponseComplete() {
+                    runOnUiThread(() -> {
+                        statusText.setText("Ready for next conversation");
+                        // The audio response is already being played via AudioTrack from OpenAI
+                    });
+                }
+                
+                @Override
+                public void onError(String error) {
+                    runOnUiThread(() -> {
+                        statusText.setText("Error occurred");
+                        
+                        // Play error motion
+                        if (mRobot != null && mRobot.isKiWiServiceReady()) {
+                            mRobot.motionPlay("888_ML_WOWBack_00", false);
+                        }
+                    });
+                }
+                
+                @Override
+                public void onUserSpeaking(boolean isSpeaking) {
+                    runOnUiThread(() -> {
+                        if (isSpeaking) {
+                            conversationText.setText("🎤 You are speaking...");
+                        } else {
+                            conversationText.setText("🤔 Processing...");
+                        }
+                    });
+                }
+            });
+        }
     }
 
     @Override
@@ -323,9 +451,12 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        // Stop all motions before releasing
-        stopMotion();
-
+        
+        // Disconnect Realtime API
+        if (realtimeHelper != null) {
+            realtimeHelper.disconnect();
+        }
+        
         // Release robot resources
         if (mRobot != null) {
             try {
@@ -336,48 +467,4 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * Helper method to check if SDK is ready
-     */
-    private boolean isRobotReady() {
-        return mRobot != null && mRobot.isKiWiServiceReady();
-    }
-
-    /**
-     * Test Java 11 features to verify compatibility
-     */
-    private void testJava11Features() {
-        try {
-            // Test 1: var keyword (Java 10+)
-            var testString = "Java 11 is working!";
-
-            // Test 2: String methods from Java 11
-            String multiline = "  Test  ";
-            String stripped = multiline.strip(); // Java 11 method
-            boolean isBlankTest = "   ".isBlank(); // Java 11 method
-
-            // Test 3: List.of() (Java 9+)
-            var list = java.util.List.of("Hello", "Java", "11");
-
-            // Test 4: String repeat (Java 11)
-            String repeated = "Java".repeat(3);
-
-            // Show success message
-            String message = "✅ Java 11 Test Success!\n" +
-                           "- var keyword: ✓\n" +
-                           "- String.strip(): ✓\n" +
-                           "- String.isBlank(): ✓\n" +
-                           "- List.of(): ✓\n" +
-                           "- String.repeat(): ✓\n" +
-                           "Result: " + repeated;
-
-            android.util.Log.d("MainActivity", message);
-            Toast.makeText(this, "Java 11 features verified! ✅", Toast.LENGTH_LONG).show();
-
-        } catch (Exception e) {
-            String errorMsg = "❌ Java 11 test failed: " + e.getMessage();
-            android.util.Log.e("MainActivity", errorMsg, e);
-            Toast.makeText(this, errorMsg, Toast.LENGTH_LONG).show();
-        }
-    }
 }

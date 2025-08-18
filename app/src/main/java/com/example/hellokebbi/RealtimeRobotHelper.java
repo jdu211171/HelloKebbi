@@ -5,6 +5,9 @@ import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.AudioTrack;
+import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.NoiseSuppressor;
+import android.media.audiofx.AutomaticGainControl;
 import android.media.MediaRecorder;
 import android.util.Base64;
 import android.util.Log;
@@ -72,6 +75,11 @@ public class RealtimeRobotHelper {
     private boolean isPlayingAudio = false;
     private Thread playbackThread;
     private static final int OUTPUT_SAMPLE_RATE = 24000; // OpenAI outputs 24kHz
+    private volatile boolean isAssistantSpeaking = false;
+    private AudioManager audioManager;
+    private AcousticEchoCanceler echoCanceler;
+    private NoiseSuppressor noiseSuppressor;
+    private AutomaticGainControl automaticGainControl;
     
     // Callbacks
     private ConnectionCallback connectionCallback;
@@ -103,6 +111,7 @@ public class RealtimeRobotHelper {
         this.gson = new Gson();
         this.executorService = Executors.newSingleThreadExecutor();
         this.audioExecutor = Executors.newSingleThreadExecutor();
+        this.audioManager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
         
         initializeTools();
         initializeSessionConfig();
@@ -180,7 +189,10 @@ public class RealtimeRobotHelper {
         // Audio format configuration
         sessionConfig.put("input_audio_format", "pcm16");
         sessionConfig.put("output_audio_format", "pcm16");
-        sessionConfig.put("input_audio_transcription", Map.of("model", "whisper-1"));
+        // Avoid Java 9+ Map.of for Android 9 compatibility
+        Map<String, Object> transcriptionCfg = new HashMap<>();
+        transcriptionCfg.put("model", "whisper-1");
+        sessionConfig.put("input_audio_transcription", transcriptionCfg);
         sessionConfig.put("temperature", 0.8);
     }
     
@@ -446,6 +458,7 @@ public class RealtimeRobotHelper {
             // Start audio playback if not already started
             if (!isPlayingAudio) {
                 isPlayingAudio = true;
+                isAssistantSpeaking = true; // gate microphone to prevent feedback
                 startAudioPlayback();
                 
                 // Trigger a random gesture when response starts
@@ -472,6 +485,7 @@ public class RealtimeRobotHelper {
             try {
                 Thread.sleep(500); // Allow last chunks to play
                 stopAudioPlayback();
+                isAssistantSpeaking = false; // allow microphone again
             } catch (InterruptedException e) {
                 Log.e(TAG, "Interrupted while stopping audio", e);
             }
@@ -880,7 +894,7 @@ public class RealtimeRobotHelper {
         
         try {
             audioRecord = new AudioRecord(
-                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 SAMPLE_RATE,
                 CHANNEL_CONFIG,
                 AUDIO_FORMAT,
@@ -892,6 +906,29 @@ public class RealtimeRobotHelper {
                 return;
             }
             
+            // Enable audio processing/effects for echo cancellation
+            try {
+                if (audioManager != null) {
+                    audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                    audioManager.setSpeakerphoneOn(true);
+                }
+                int sessionId = audioRecord.getAudioSessionId();
+                if (AcousticEchoCanceler.isAvailable()) {
+                    echoCanceler = AcousticEchoCanceler.create(sessionId);
+                    if (echoCanceler != null) echoCanceler.setEnabled(true);
+                }
+                if (NoiseSuppressor.isAvailable()) {
+                    noiseSuppressor = NoiseSuppressor.create(sessionId);
+                    if (noiseSuppressor != null) noiseSuppressor.setEnabled(true);
+                }
+                if (AutomaticGainControl.isAvailable()) {
+                    automaticGainControl = AutomaticGainControl.create(sessionId);
+                    if (automaticGainControl != null) automaticGainControl.setEnabled(true);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Audio effects init failed", e);
+            }
+
             audioRecord.startRecording();
             isRecording = true;
             
@@ -936,24 +973,28 @@ public class RealtimeRobotHelper {
                             final int finalBytesRead = totalBytesRead;
                             final byte[] audioData = Arrays.copyOf(buffer, finalBytesRead);
                             
-                            // Process audio in background to avoid blocking
-                            audioExecutor.execute(() -> {
-                                try {
-                                    // Base64 encode
-                                    String base64Audio = Base64.encodeToString(audioData, Base64.NO_WRAP);
-                                    
-                                    // Send audio event
-                                    Map<String, Object> audioEvent = new HashMap<>();
-                                    audioEvent.put("type", "input_audio_buffer.append");
-                                    audioEvent.put("audio", base64Audio);
-                                    
-                                    sendEvent(audioEvent);
-                                    
-                                    Log.v(TAG, "Sent audio chunk: " + finalBytesRead + " bytes");
-                                } catch (Exception e) {
-                                    Log.e(TAG, "Error sending audio chunk", e);
-                                }
-                            });
+                            if (!isAssistantSpeaking) {
+                                // Process audio in background to avoid blocking
+                                audioExecutor.execute(() -> {
+                                    try {
+                                        // Base64 encode
+                                        String base64Audio = Base64.encodeToString(audioData, Base64.NO_WRAP);
+                                        
+                                        // Send audio event
+                                        Map<String, Object> audioEvent = new HashMap<>();
+                                        audioEvent.put("type", "input_audio_buffer.append");
+                                        audioEvent.put("audio", base64Audio);
+                                        
+                                        sendEvent(audioEvent);
+                                        
+                                        Log.v(TAG, "Sent audio chunk: " + finalBytesRead + " bytes");
+                                    } catch (Exception e) {
+                                        Log.e(TAG, "Error sending audio chunk", e);
+                                    }
+                                });
+                            } else {
+                                Log.v(TAG, "Assistant speaking - mic chunk dropped (" + finalBytesRead + " bytes)");
+                            }
                             
                             // Wait for next chunk time
                             long currentTime = System.currentTimeMillis();
@@ -1017,6 +1058,16 @@ public class RealtimeRobotHelper {
             }
             audioRecord = null;
         }
+
+        // Release audio effects and restore audio mode
+        try {
+            if (echoCanceler != null) { echoCanceler.setEnabled(false); echoCanceler.release(); echoCanceler = null; }
+            if (noiseSuppressor != null) { noiseSuppressor.setEnabled(false); noiseSuppressor.release(); noiseSuppressor = null; }
+            if (automaticGainControl != null) { automaticGainControl.setEnabled(false); automaticGainControl.release(); automaticGainControl = null; }
+            if (audioManager != null) { audioManager.setMode(AudioManager.MODE_NORMAL); }
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to release audio effects/mode", e);
+        }
         
         Log.d(TAG, "Stopping voice input, committing audio buffer");
         
@@ -1025,23 +1076,19 @@ public class RealtimeRobotHelper {
         commitEvent.put("type", "input_audio_buffer.commit");
         sendEvent(commitEvent);
         
-        Log.d(TAG, "Audio buffer committed, waiting before response creation");
-        
-        // Small delay to ensure buffer is committed
-        try {
-            Thread.sleep(100);
-        } catch (InterruptedException e) {
-            // Ignore
-        }
-        
-        // Trigger response generation for speech-to-speech
-        Map<String, Object> responseEvent = new HashMap<>();
-        responseEvent.put("type", "response.create");
-        
-        // No need to specify response config - uses session defaults
-        sendEvent(responseEvent);
-        
-        Log.d(TAG, "Voice input stopped and response.create event sent with modalities: [text, audio]");
+        Log.d(TAG, "Audio buffer committed, scheduling response.create without blocking UI");
+
+        // Post delayed on background executor to avoid UI thread sleep
+        executorService.execute(() -> {
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException ignored) {}
+
+            Map<String, Object> responseEvent = new HashMap<>();
+            responseEvent.put("type", "response.create");
+            sendEvent(responseEvent);
+            Log.d(TAG, "Voice input stopped and response.create event sent asynchronously");
+        });
     }
     
     

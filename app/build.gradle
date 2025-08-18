@@ -2,12 +2,6 @@ plugins {
     id 'com.android.application'
 }
 
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(11)
-    }
-}
-
 android {
     namespace 'com.example.hellokebbi'
     compileSdk 33
@@ -26,8 +20,8 @@ android {
         versionName "1.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-
-        // OpenAI API Key - Replace with your actual key
+        
+        // OpenAI API Key - Replace with your actual API key
         buildConfigField "String", "OPENAI_API_KEY", "\"REDACTED\""
     }
 
@@ -70,8 +64,6 @@ dependencies {
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'org.json:json:20230227'
 
-    // OpenAI Realtime API support
-    implementation 'com.theokanning.openai-gpt3-java:service:0.18.2'
     // WebRTC for Android - using a more recent and available version
     implementation 'io.github.webrtc-sdk:android:104.5112.09'
 

@@ -115,6 +115,7 @@ protected void onDestroy() {
 2. **LED color control** referenced but not fully exposed in SDK
 3. **Voice recognition** mentioned but not implemented
 4. **API key security** - Currently hardcoded
+5. **Acoustic echo (feedback)**: The device’s microphone may pick up audio from its own speakers, causing unintended sound feedback.
 
 ## Development Standards
 

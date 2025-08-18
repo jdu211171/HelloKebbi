@@ -148,7 +148,7 @@ public class RealtimeActivity extends AppCompatActivity {
                         
                         // Welcome gesture
                         if (mRobot != null && mRobot.isKiWiServiceReady()) {
-                            mRobot.motionPlay("888_ML_Openarm_11", true);
+                            mRobot.motionPlay("888_ML_Openarm_11", false);
                         }
                     });
                 }
@@ -259,7 +259,7 @@ public class RealtimeActivity extends AppCompatActivity {
                     
                     // Play connected gesture
                     if (mRobot != null && mRobot.isKiWiServiceReady()) {
-                        mRobot.motionPlay("joyH_Cheer", true);
+                        mRobot.motionPlay("joyH_Cheer", false);
                     }
                 });
             }
@@ -300,12 +300,7 @@ public class RealtimeActivity extends AppCompatActivity {
         // Send message to Realtime API
         realtimeHelper.sendTextMessage(message, new RealtimeRobotHelper.ResponseCallback() {
             @Override
-            public void onTextDelta(String text) {
-                runOnUiThread(() -> {
-                    currentResponse.append(text);
-                    responseText.setText(currentResponse.toString());
-                });
-            }
+            public void onTextDelta(String text) { /* subtitles disabled */ }
             
             @Override
             public void onResponseComplete() {
@@ -321,13 +316,12 @@ public class RealtimeActivity extends AppCompatActivity {
             @Override
             public void onError(String error) {
                 runOnUiThread(() -> {
-                    responseText.setText("Error: " + error);
                     statusText.setText("Error occurred");
                     sendButton.setEnabled(true);
                     
                     // Play error motion
                     if (mRobot != null && mRobot.isKiWiServiceReady()) {
-                        mRobot.motionPlay("888_ML_WOWBack_00", true);
+                        mRobot.motionPlay("888_ML_WOWBack_00", false);
                     }
                 });
             }
@@ -386,8 +380,7 @@ public class RealtimeActivity extends AppCompatActivity {
                 @Override
                 public void onTextDelta(String text) {
                     runOnUiThread(() -> {
-                        currentResponse.append(text);
-                        conversationText.setText("🎧 AI: " + currentResponse.toString());
+                        // subtitles disabled; keep status only if desired
                         statusText.setText("AI is speaking...");
                     });
                 }
@@ -403,12 +396,11 @@ public class RealtimeActivity extends AppCompatActivity {
                 @Override
                 public void onError(String error) {
                     runOnUiThread(() -> {
-                        conversationText.setText("❌ Error: " + error);
                         statusText.setText("Error occurred");
                         
                         // Play error motion
                         if (mRobot != null && mRobot.isKiWiServiceReady()) {
-                            mRobot.motionPlay("888_ML_WOWBack_00", true);
+                            mRobot.motionPlay("888_ML_WOWBack_00", false);
                         }
                     });
                 }

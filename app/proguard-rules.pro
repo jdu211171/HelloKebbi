@@ -26,11 +26,6 @@
 -dontwarn org.webrtc.**
 -dontwarn org.chromium.**
 
-# OpenAI Java client ProGuard rules
--keep class com.theokanning.openai.** { *; }
--keepattributes Signature
--keepattributes *Annotation*
--dontwarn com.theokanning.openai.**
 
 # OkHttp (already included but ensuring compatibility)
 -dontwarn okhttp3.**
@@ -38,7 +33,7 @@
 -keep class okhttp3.** { *; }
 -keep class okio.** { *; }
 
-# Gson (used by OpenAI client)
+# Gson
 -keepattributes Signature
 -keepattributes *Annotation*
 -keep class sun.misc.Unsafe { *; }
