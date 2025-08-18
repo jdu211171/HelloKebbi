@@ -31,6 +31,7 @@ public class RealtimeActivity extends AppCompatActivity {
     private EditText messageInput;
     private Button sendButton;
     private Button connectButton;
+    private Button stopButton;
     private Button voiceButton;
     private TextView responseText;
     private TextView statusText;
@@ -57,6 +58,7 @@ public class RealtimeActivity extends AppCompatActivity {
         responseText = findViewById(R.id.responseText);
         statusText = findViewById(R.id.statusText);
         connectButton = findViewById(R.id.connectButton);
+        stopButton = findViewById(R.id.stopButton);
         voiceButton = findViewById(R.id.voiceButton);
         conversationText = findViewById(R.id.conversationText);
         
@@ -80,6 +82,23 @@ public class RealtimeActivity extends AppCompatActivity {
                 toggleVoiceInput();
             }
         });
+
+        // Set up stop conversation button
+        stopButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                stopButton.setEnabled(false);
+                if (realtimeHelper != null && realtimeHelper.isConnected()) {
+                    realtimeHelper.stopConversation();
+                }
+                // Reset UI
+                voiceButton.setText("🎤\nTap to Talk");
+                voiceButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF4CAF50));
+                statusText.setText("Stopped. Ready.");
+                conversationText.setText("");
+                stopButton.postDelayed(() -> stopButton.setEnabled(true), 600);
+            }
+        });
         
         // Initialize Nuwa Robot
         initializeRobot();
@@ -95,6 +114,7 @@ public class RealtimeActivity extends AppCompatActivity {
         // Initially disable send and voice buttons until connected
         sendButton.setEnabled(false);
         voiceButton.setEnabled(false);
+        stopButton.setEnabled(false);
         statusText.setText("Initializing robot...");
         
         // Request audio permission
@@ -253,6 +273,7 @@ public class RealtimeActivity extends AppCompatActivity {
                     statusText.setText("Connected! Tap the microphone to speak.");
                     sendButton.setEnabled(true);
                     voiceButton.setEnabled(true);
+                    stopButton.setEnabled(true);
                     connectButton.setText("Connected ✓");
                     connectButton.setEnabled(false);
                     conversationText.setText("Ready for conversation");
@@ -269,6 +290,7 @@ public class RealtimeActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     statusText.setText("Connection failed: " + error);
                     connectButton.setEnabled(true);
+                    stopButton.setEnabled(false);
                     Toast.makeText(RealtimeActivity.this, 
                         "Failed to connect: " + error, Toast.LENGTH_LONG).show();
                 });

@@ -60,6 +60,11 @@ public class RealtimeRobotHelper {
     private WebSocket webSocket;
     private boolean isConnected = false;
     
+    // Conversation state machine
+    private enum ConversationState { IDLE, LISTENING, RESPONDING, STOPPED }
+    private volatile ConversationState conversationState = ConversationState.IDLE;
+    private volatile boolean stopRequested = false;
+    
     // Audio recording
     private AudioRecord audioRecord;
     private boolean isRecording = false;
@@ -80,6 +85,7 @@ public class RealtimeRobotHelper {
     private AcousticEchoCanceler echoCanceler;
     private NoiseSuppressor noiseSuppressor;
     private AutomaticGainControl automaticGainControl;
+    private volatile boolean hasAudioSinceStart = false;
     
     // Callbacks
     private ConnectionCallback connectionCallback;
@@ -237,6 +243,8 @@ public class RealtimeRobotHelper {
                     Log.d(TAG, "WebSocket connected successfully");
                     Log.d(TAG, "Response code: " + response.code());
                     isConnected = true;
+                    conversationState = ConversationState.IDLE;
+                    stopRequested = false;
                     
                     // Don't send session config yet - wait for session.created event
                     Log.d(TAG, "Waiting for session.created event...");
@@ -405,6 +413,7 @@ public class RealtimeRobotHelper {
                     
                 case "response.created":
                     Log.d(TAG, "Response started");
+                    conversationState = ConversationState.RESPONDING;
                     break;
                     
                 case "input_audio_buffer.speech_started":
@@ -459,6 +468,7 @@ public class RealtimeRobotHelper {
             if (!isPlayingAudio) {
                 isPlayingAudio = true;
                 isAssistantSpeaking = true; // gate microphone to prevent feedback
+                conversationState = ConversationState.RESPONDING;
                 startAudioPlayback();
                 
                 // Trigger a random gesture when response starts
@@ -486,6 +496,9 @@ public class RealtimeRobotHelper {
                 Thread.sleep(500); // Allow last chunks to play
                 stopAudioPlayback();
                 isAssistantSpeaking = false; // allow microphone again
+                if (conversationState == ConversationState.RESPONDING) {
+                    conversationState = ConversationState.IDLE;
+                }
             } catch (InterruptedException e) {
                 Log.e(TAG, "Interrupted while stopping audio", e);
             }
@@ -629,6 +642,7 @@ public class RealtimeRobotHelper {
             robotAPI.stopTTS();
         }
         
+        conversationState = ConversationState.LISTENING;
         if (responseCallback != null) {
             responseCallback.onUserSpeaking(true);
         }
@@ -639,7 +653,9 @@ public class RealtimeRobotHelper {
      */
     private void handleSpeechStopped(JSONObject event) {
         Log.d(TAG, "User stopped speaking");
-        
+        if (conversationState == ConversationState.LISTENING) {
+            conversationState = ConversationState.IDLE;
+        }
         if (responseCallback != null) {
             responseCallback.onUserSpeaking(false);
         }
@@ -746,6 +762,9 @@ public class RealtimeRobotHelper {
     private void handleResponseDone(JSONObject event) {
         if (responseCallback != null) {
             responseCallback.onResponseComplete();
+        }
+        if (conversationState == ConversationState.RESPONDING) {
+            conversationState = ConversationState.IDLE;
         }
     }
     
@@ -881,6 +900,14 @@ public class RealtimeRobotHelper {
             Log.w(TAG, "Already recording");
             return;
         }
+        if (!isConnected) {
+            Log.w(TAG, "Not connected; cannot start recording");
+            return;
+        }
+        if (conversationState == ConversationState.RESPONDING) {
+            Log.w(TAG, "Assistant is speaking; defer recording start");
+            return;
+        }
         
         int bufferSize = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT);
         if (bufferSize == AudioRecord.ERROR || bufferSize == AudioRecord.ERROR_BAD_VALUE) {
@@ -931,6 +958,9 @@ public class RealtimeRobotHelper {
 
             audioRecord.startRecording();
             isRecording = true;
+            stopRequested = false;
+            hasAudioSinceStart = false;
+            conversationState = ConversationState.LISTENING;
             
             // Clear any previous audio buffer
             Map<String, Object> clearEvent = new HashMap<>();
@@ -986,6 +1016,7 @@ public class RealtimeRobotHelper {
                                         audioEvent.put("audio", base64Audio);
                                         
                                         sendEvent(audioEvent);
+                                        hasAudioSinceStart = true;
                                         
                                         Log.v(TAG, "Sent audio chunk: " + finalBytesRead + " bytes");
                                     } catch (Exception e) {
@@ -1069,26 +1100,80 @@ public class RealtimeRobotHelper {
             Log.w(TAG, "Failed to release audio effects/mode", e);
         }
         
-        Log.d(TAG, "Stopping voice input, committing audio buffer");
-        
-        // Commit audio buffer to trigger response
-        Map<String, Object> commitEvent = new HashMap<>();
-        commitEvent.put("type", "input_audio_buffer.commit");
-        sendEvent(commitEvent);
-        
-        Log.d(TAG, "Audio buffer committed, scheduling response.create without blocking UI");
+        // If a hard stop was requested, don't create a response
+        if (stopRequested || conversationState == ConversationState.STOPPED) {
+            Log.d(TAG, "Voice input stopped without creating response (stop requested)");
+            Map<String, Object> clearEvent = new HashMap<>();
+            clearEvent.put("type", "input_audio_buffer.clear");
+            sendEvent(clearEvent);
+            conversationState = ConversationState.IDLE;
+            return;
+        }
 
-        // Post delayed on background executor to avoid UI thread sleep
-        executorService.execute(() -> {
+        // Only trigger response if we actually captured some audio
+        if (hasAudioSinceStart) {
+            Log.d(TAG, "Stopping voice input, committing audio buffer");
+            Map<String, Object> commitEvent = new HashMap<>();
+            commitEvent.put("type", "input_audio_buffer.commit");
+            sendEvent(commitEvent);
+
+            Log.d(TAG, "Audio buffer committed, scheduling response.create without blocking UI");
+            executorService.execute(() -> {
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException ignored) {}
+
+                Map<String, Object> responseEvent = new HashMap<>();
+                responseEvent.put("type", "response.create");
+                sendEvent(responseEvent);
+                conversationState = ConversationState.RESPONDING;
+                Log.d(TAG, "Voice input stopped and response.create event sent asynchronously");
+            });
+        } else {
+            Log.d(TAG, "No audio captured; clearing buffer without creating response");
+            Map<String, Object> clearEvent = new HashMap<>();
+            clearEvent.put("type", "input_audio_buffer.clear");
+            sendEvent(clearEvent);
+            conversationState = ConversationState.IDLE;
+        }
+    }
+
+    /**
+     * Hard stop: cancel current/queued responses, stop playback, clear buffers.
+     */
+    public void stopConversation() {
+        Log.d(TAG, "Hard stop requested: canceling conversation and playback");
+        stopRequested = true;
+        // Stop mic properly without creating a response
+        if (isRecording || audioRecord != null) {
+            stopVoiceInput();
+        }
+        
+        // Cancel any assistant response on the server
+        Map<String, Object> cancelEvent = new HashMap<>();
+        cancelEvent.put("type", "response.cancel");
+        sendEvent(cancelEvent);
+
+        // Clear input buffer to avoid stray commits
+        Map<String, Object> clearEvent = new HashMap<>();
+        clearEvent.put("type", "input_audio_buffer.clear");
+        sendEvent(clearEvent);
+
+        // Stop local audio playback and robot motions
+        stopAudioPlayback();
+        isAssistantSpeaking = false;
+        if (robotAPI != null && robotAPI.isKiWiServiceReady()) {
             try {
-                Thread.sleep(100);
-            } catch (InterruptedException ignored) {}
+                robotAPI.stopTTS();
+                robotAPI.motionStop(true);
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to stop robot TTS/motion", e);
+            }
+        }
 
-            Map<String, Object> responseEvent = new HashMap<>();
-            responseEvent.put("type", "response.create");
-            sendEvent(responseEvent);
-            Log.d(TAG, "Voice input stopped and response.create event sent asynchronously");
-        });
+        conversationState = ConversationState.STOPPED;
+        // After a hard stop, return to IDLE so user can resume
+        conversationState = ConversationState.IDLE;
     }
     
     
@@ -1097,6 +1182,7 @@ public class RealtimeRobotHelper {
      */
     public void disconnect() {
         isConnected = false;
+        stopRequested = true;
         
         // Stop voice input if active
         if (isRecording) {

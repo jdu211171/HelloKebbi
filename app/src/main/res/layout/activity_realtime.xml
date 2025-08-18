@@ -43,17 +43,30 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
+    <!-- Stop conversation button -->
+    <Button
+        android:id="@+id/stopButton"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Stop Conversation"
+        android:backgroundTint="#F44336"
+        android:enabled="false"
+        app:layout_constraintTop_toBottomOf="@id/connectButton"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
     <!-- Large voice button -->
     <Button
         android:id="@+id/voiceButton"
         android:layout_width="200dp"
         android:layout_height="200dp"
-        android:layout_marginTop="32dp"
+        android:layout_marginTop="16dp"
         android:text="🎤\nTap to Talk"
         android:textSize="24sp"
         android:backgroundTint="#4CAF50"
         android:enabled="false"
-        app:layout_constraintTop_toBottomOf="@id/connectButton"
+        app:layout_constraintTop_toBottomOf="@+id/stopButton"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
