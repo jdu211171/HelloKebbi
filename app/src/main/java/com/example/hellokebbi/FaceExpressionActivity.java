@@ -201,22 +201,8 @@ public class FaceExpressionActivity extends AppCompatActivity {
         // Define expressions to show
         String[][] expressions = {
             {"happy", "😊 Happy"},
-            {"very_happy", "😄 Very Happy"},
-            {"laugh", "😂 Laugh"},
-            {"sad", "😢 Sad"},
-            {"very_sad", "😭 Very Sad"},
-            {"shy", "😳 Shy"},
-            {"shy_hide", "🙈 Shy Hide"},
-            {"hide", "🫣 Hide"},
             {"think", "🤔 Think"},
-            {"surprised", "😮 Surprised"},
-            {"angry", "😠 Angry"},
-            {"grimace", "😬 Grimace"},
-            {"shrink", "😖 Shrink"},
-            {"fear", "😨 Fear"},
-            {"disdain", "😒 Disdain"},
-            {"show_face", "👤 Show Face"},
-            {"hide_face", "🚫 Hide Face"}
+            {"sad", "😢 Sad"}
         };
         
         // Clear existing buttons

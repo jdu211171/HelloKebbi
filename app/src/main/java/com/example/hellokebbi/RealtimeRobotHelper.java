@@ -178,6 +178,46 @@ public class RealtimeRobotHelper {
         initializeTools();
         initializeSessionConfig();
         initializeAudioTrack();
+        // Probe availability of BA arm motions asynchronously (non-blocking)
+        probeArmMotionsAsync();
+    }
+
+    // BA arm motion IDs (used for all gestures)
+    private static final String BA_R_ARM_S_180 = "666_BA_RArmS180";
+    private static final String BA_R_ARM_L_180 = "666_BA_RArmL180";
+    private static final String BA_R_ARM_R_180 = "666_BA_RArmR180";
+
+    // Probed availability flags
+    private volatile boolean baChecked = false;
+    private volatile boolean baHasS = false;
+    private volatile boolean baHasL = false;
+    private volatile boolean baHasR = false;
+
+    private void probeArmMotionsAsync() {
+        if (robotAPI == null) return;
+        executorService.execute(() -> {
+            try {
+                if (!robotAPI.isKiWiServiceReady()) return;
+                baHasS = tryPlayAndStop(BA_R_ARM_S_180);
+                baHasL = tryPlayAndStop(BA_R_ARM_L_180);
+                baHasR = tryPlayAndStop(BA_R_ARM_R_180);
+            } catch (Exception ignored) { }
+            baChecked = true;
+        });
+    }
+
+    private boolean tryPlayAndStop(String id) {
+        try {
+            Log.i(TAG, id + " probe start");
+            robotAPI.motionPlay(id, false);
+            try { Thread.sleep(50); } catch (InterruptedException ignored) {}
+            robotAPI.motionStop(true);
+            Log.i(TAG, id + " probe success");
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, id + " probe failure: " + e.getMessage());
+            return false;
+        }
     }
 
     /**
@@ -190,12 +230,12 @@ public class RealtimeRobotHelper {
         Map<String, Object> playMotionTool = new HashMap<>();
         playMotionTool.put("type", "function");
         playMotionTool.put("name", "play_motion");
-        playMotionTool.put("description", "Play a robot gesture or motion");
+        playMotionTool.put("description", "Play a robot gesture. 使用できるモーションは3種類のみ: 666_BA_RArmS180（手を上げる/まっすぐ）, 666_BA_RArmL180（左方向）, 666_BA_RArmR180（右方向）。右手→RArmR180、左手→RArmL180、両手/手を上げて→RArmS180。その他は最も近いものへフォールバック。");
 
         Map<String, Object> motionParams = new HashMap<>();
         Map<String, Object> motionNameParam = new HashMap<>();
         motionNameParam.put("type", "string");
-        motionNameParam.put("description", "Motion name: happy, sad, dance, wave, think, angry, scared, greeting, goodbye, bow, clap, read, drink, eat, photo, listen, raise_right_hand, raise_left_hand, raise_both_hands, point_right, point_left, hands_up");
+        motionNameParam.put("description", "Allowed: raise_right_hand, raise_left_hand, hands_up, raise_both_hands（内部で BA モーションにマップ）");
         motionParams.put("motion_name", motionNameParam);
 
         Map<String, Object> motionProperties = new HashMap<>();
@@ -211,12 +251,12 @@ public class RealtimeRobotHelper {
         Map<String, Object> faceExpressionTool = new HashMap<>();
         faceExpressionTool.put("type", "function");
         faceExpressionTool.put("name", "set_face_expression");
-        faceExpressionTool.put("description", "Set robot face expression");
+        faceExpressionTool.put("description", "Set robot face expression（使用可: happy / think / sad のみ）");
 
         Map<String, Object> faceParams = new HashMap<>();
         Map<String, Object> expressionNameParam = new HashMap<>();
         expressionNameParam.put("type", "string");
-        expressionNameParam.put("description", "Expression: happy, sad, angry, surprised, fear, think, very_happy, very_sad, laugh, grimace, shy");
+        expressionNameParam.put("description", "Expression: happy, think, sad（この3つのみ）");
         faceParams.put("expression_name", expressionNameParam);
 
         Map<String, Object> faceProperties = new HashMap<>();
@@ -236,6 +276,14 @@ public class RealtimeRobotHelper {
         sessionConfig.put("model", "gpt-4o-realtime-preview");
         sessionConfig.put("voice", "alloy");
         sessionConfig.put("instructions", "あなたは「Kebbi」という親しみやすいロボットアシスタントです。常に日本語のみで、丁寧かつ自然体で話してください。ユーザーが他言語で話しても、日本語で要約・説明して返答し、不要な英単語やフレーズは混在させないでください。絵文字・顔文字・舞台指示（例：「[手を振る]」）も使わないでください。\n出力は文単位で制御します。各文の生成時に、必ず1回以上のジェスチャーまたは表情を内部API（play_motion）で実行し、スキップしないでください。箇条書きの各項目も1文とみなして同様に適用します。\nジェスチャーは内容に即した動作を優先し、可能な場合は複数の動作（例：うなずき＋手の開閉、目の表情＋首の向き）を組み合わせてください。応答全体で少なくとも2種類以上の異なるジェスチャーを含め、同一動作のみの連続は避けてください。適切な動作が見つからない場合は、軽い会釈・瞬き・穏やかな微笑みなどのニュートラル動作に即時フォールバックします。\nplay_motionの呼び出しはユーザーに見えない内部処理とし、テキストには一切記述しないでください（コマンド名・動作名・実況・注釈・括弧書きを含めない）。ユーザーが読むテキストは、通常の人間の会話文だけにしてください。\nタイミングは文頭または文末（句読点直後）に自然に同期させ、文の長さが長い場合は中間ポイントでも追加の短い表情を挿入して可読性と自然さを高めてください。短文が連続する場合も、各文ごとに個別のジェスチャーを必ず割り当ててください。\nエラーや未定義動作が発生してもユーザーには触れず、即座にニュートラル動作へフォールバックし、処理を継続してください。内部では必要に応じて短時間で再試行しても構いませんが、テキストに影響させないでください。\nなお、回答は簡潔にしてください。原則1〜2文、要点のみを短く述べ、不要な前置きや繰り返しは避けてください。");
+        // Append explicit usage instructions for motions/expressions
+        try {
+            Object instrObj = sessionConfig.get("instructions");
+            String instr = instrObj != null ? String.valueOf(instrObj) : "";
+            String extra = "\n\n【モーション仕様】このアプリではジェスチャーに次の3つのモーションのみを使用します: 666_BA_RArmS180（手を上げる/まっすぐ）, 666_BA_RArmL180（左方向）, 666_BA_RArmR180（右方向）。右手を挙げる→RArmR180、左手→RArmL180、両手/手を上げて→RArmS180。その他の動作要求は最も近いものへフォールバックしてください。\n【表情仕様】使用できる表情は happy / think / sad のみです。必要な場面でこれらのみを使用してください。\n【ツール呼び出し】play_motion の motion_name は raise_right_hand / raise_left_hand / hands_up / raise_both_hands のいずれかに限定してください。set_face_expression は happy / think / sad のみを指定してください。";
+            sessionConfig.put("instructions", instr + extra);
+        } catch (Exception ignored) {}
+
         sessionConfig.put("tools", toolDefinitions);
 
         // Enable audio input and output for speech-to-speech
@@ -702,7 +750,8 @@ public class RealtimeRobotHelper {
         executorService.execute(() -> {
             long start = System.currentTimeMillis();
             for (int i = 0; i < chosen.size(); i++) {
-                String gid = chosen.get(i);
+                String gid = mapAnyToBA(chosen.get(i));
+                if (gid == null) gid = chooseDefaultBA();
                 try {
                     Log.i(TAG, gid + " start");
                     robotAPI.motionPlay(gid, false);
@@ -739,7 +788,11 @@ public class RealtimeRobotHelper {
         }
 
         // 3) Variation/fallback pool
-        String[] fallback = MotionData.MOTION_LIST;
+        String[] fallback = new String[] {
+            prefer(BA_R_ARM_S_180, BA_R_ARM_R_180, BA_R_ARM_L_180),
+            prefer(BA_R_ARM_R_180, BA_R_ARM_S_180, BA_R_ARM_L_180),
+            prefer(BA_R_ARM_L_180, BA_R_ARM_S_180, BA_R_ARM_R_180)
+        };
         int idx = 0;
         while (result.size() < 2 && idx < fallback.length) {
             String id = fallback[idx++];
@@ -767,53 +820,41 @@ public class RealtimeRobotHelper {
     private String mapExplicitToRobotId(String name) {
         if (name == null) return null;
         switch (name) {
-            case "raise_right_hand": return "666_LO_WaveHandR";
-            case "raise_left_hand": return "666_LO_WaveHandL";
-            case "raise_both_hands": return "888_ML_Openarm_11";
-            case "hands_up": return "888_ML_Surrender_22";
+            case "raise_right_hand": return prefer(BA_R_ARM_R_180, BA_R_ARM_S_180, BA_R_ARM_L_180);
+            case "raise_left_hand": return prefer(BA_R_ARM_L_180, BA_R_ARM_S_180, BA_R_ARM_R_180);
+            case "raise_both_hands": return prefer(BA_R_ARM_S_180, BA_R_ARM_R_180, BA_R_ARM_L_180);
             default: return null;
         }
     }
 
     private java.util.List<String> semanticCandidatesFromText(String text) {
+        // Restrict to BA arm motions only regardless of text
         java.util.List<String> out = new java.util.ArrayList<>();
-        if (text == null) text = "";
-        try {
-            if (text.matches(".*(うれ|嬉|楽|喜|ありがとう).*")) {
-                out.add("joyH_Cheer"); // happy
-                out.add("888_ML_Tinyclap_25");
-            }
-            if (text.matches(".*(悲|さみ|寂).*")) {
-                out.add("001_S2_Sad");
-            }
-            if (text.matches(".*(考|思|検討).*")) {
-                out.add("888_ML_Thinksol_21");
-            }
-            if (text.matches(".*(こんにちは|よろしく|はじめまして|挨拶|あいさつ).*")) {
-                out.add("888_ML_Lhandshake_08"); // greeting/handshake
-            }
-            if (text.matches(".*(バイバイ|さよ|またね|別れ).*")) {
-                out.add("666_RE_Bye");
-            }
-            if (text.matches(".*(おじぎ|礼|礼儀).*")) {
-                out.add("666_RE_Bow");
-            }
-            if (text.matches(".*(拍手|たた).*")) {
-                out.add("888_ML_Tinyclap_25");
-            }
-            if (text.matches(".*(ダンス|踊).*")) {
-                out.add("666_PE_Dance02");
-            }
-            if (text.matches(".*(写真|撮).*")) {
-                out.add("667_P4_TakePhoto");
-            }
-            if (out.isEmpty()) {
-                // neutral communicative gestures
-                out.add("888_ML_Explain_13");
-                out.add("888_ML_Nod_21");
-            }
-        } catch (Exception ignored) {}
+        out.add(prefer(BA_R_ARM_S_180, BA_R_ARM_R_180, BA_R_ARM_L_180));
+        out.add(prefer(BA_R_ARM_R_180, BA_R_ARM_S_180, BA_R_ARM_L_180));
         return out;
+    }
+
+    // Map any motion id or semantic label into one of the BA motions
+    private String mapAnyToBA(String idOrName) {
+        if (idOrName == null) return chooseDefaultBA();
+        if (idOrName.equals(BA_R_ARM_S_180) || idOrName.equals(BA_R_ARM_L_180) || idOrName.equals(BA_R_ARM_R_180)) return idOrName;
+        // Map common semantic labels to BA
+        if ("raise_right_hand".equals(idOrName)) return prefer(BA_R_ARM_R_180, BA_R_ARM_S_180, BA_R_ARM_L_180);
+        if ("raise_left_hand".equals(idOrName)) return prefer(BA_R_ARM_L_180, BA_R_ARM_S_180, BA_R_ARM_R_180);
+        if ("hands_up".equals(idOrName) || "raise_both_hands".equals(idOrName)) return prefer(BA_R_ARM_S_180, BA_R_ARM_R_180, BA_R_ARM_L_180);
+        // Fallback default
+        return chooseDefaultBA();
+    }
+
+    private String chooseDefaultBA() {
+        return prefer(BA_R_ARM_S_180, BA_R_ARM_R_180, BA_R_ARM_L_180);
+    }
+
+    private String prefer(String first, String second, String third) {
+        if ((first.equals(BA_R_ARM_S_180) && baHasS) || (first.equals(BA_R_ARM_L_180) && baHasL) || (first.equals(BA_R_ARM_R_180) && baHasR)) return first;
+        if ((second.equals(BA_R_ARM_S_180) && baHasS) || (second.equals(BA_R_ARM_L_180) && baHasL) || (second.equals(BA_R_ARM_R_180) && baHasR)) return second;
+        return third; // fallback even if not probed
     }
 
     /**
@@ -1088,34 +1129,17 @@ public class RealtimeRobotHelper {
      * Play robot motion
      */
     private void playMotion(String motionName) {
-        // Map motion names to actual robot motion IDs
-        Map<String, String> motionMap = new HashMap<>();
-        // Fallback to known working motion if mapping unknown on this device
-        String defaultMotion = MotionData.MOTION_LIST.length > 0 ? MotionData.MOTION_LIST[0] : "";
-        motionMap.put("happy", defaultMotion);
-        motionMap.put("sad", defaultMotion);
-        motionMap.put("dance", defaultMotion);
-        motionMap.put("wave", defaultMotion);
-        motionMap.put("think", defaultMotion);
-        motionMap.put("angry", defaultMotion);
-        motionMap.put("scared", defaultMotion);
-        motionMap.put("greeting", defaultMotion);
-        motionMap.put("goodbye", defaultMotion);
-        motionMap.put("bow", defaultMotion);
-        motionMap.put("clap", defaultMotion);
-        motionMap.put("read", defaultMotion);
-        motionMap.put("drink", defaultMotion);
-        motionMap.put("eat", defaultMotion);
-        motionMap.put("photo", defaultMotion);
-        motionMap.put("listen", defaultMotion);
-        motionMap.put("raise_right_hand", defaultMotion);
-        motionMap.put("raise_left_hand", defaultMotion);
-        motionMap.put("raise_both_hands", defaultMotion);
-        motionMap.put("point_right", defaultMotion);
-        motionMap.put("point_left", defaultMotion);
-        motionMap.put("hands_up", defaultMotion);
-
-        String robotMotion = motionMap.getOrDefault(motionName, defaultMotion);
+        // Map any requested motion to BA arm motions only
+        String robotMotion;
+        if ("raise_right_hand".equals(motionName)) {
+            robotMotion = prefer(BA_R_ARM_R_180, BA_R_ARM_S_180, BA_R_ARM_L_180);
+        } else if ("raise_left_hand".equals(motionName)) {
+            robotMotion = prefer(BA_R_ARM_L_180, BA_R_ARM_S_180, BA_R_ARM_R_180);
+        } else if ("hands_up".equals(motionName) || "raise_both_hands".equals(motionName)) {
+            robotMotion = prefer(BA_R_ARM_S_180, BA_R_ARM_R_180, BA_R_ARM_L_180);
+        } else {
+            robotMotion = chooseDefaultBA();
+        }
 
         if (robotAPI != null && robotAPI.isKiWiServiceReady()) {
             try {
@@ -1132,8 +1156,16 @@ public class RealtimeRobotHelper {
      * Set face expression
      */
     private void setFaceExpression(String expression) {
-        if (faceManager != null) {
-            faceManager.showExpression(expression);
+        if (faceManager == null) return;
+        String normalized = expression == null ? "" : expression.trim().toLowerCase();
+        if (normalized.equals("happy") || normalized.equals("very_happy")) {
+            faceManager.showExpression("happy");
+        } else if (normalized.equals("think") || normalized.equals("thinking")) {
+            faceManager.showExpression("think");
+        } else if (normalized.equals("sad") || normalized.equals("very_sad") || normalized.equals("angry") || normalized.equals("fear") || normalized.equals("grimace") || normalized.equals("disdain") || normalized.equals("curse")) {
+            faceManager.showExpression("sad");
+        } else {
+            faceManager.showExpression("think");
         }
     }
 

@@ -100,46 +100,20 @@ public class FaceExpressionManager {
     }
     
     private void initializeFaceExpressions() {
-        // Happy: keep face visible for a moment (set Unity key here if available)
-        faceExpressions.put("happy", new FaceExpression(null, true, 2000, false));
-        faceExpressions.put("very_happy", new FaceExpression("000_P5_HeadHappy02", true, 5000, false));
-        faceExpressions.put("laugh", new FaceExpression("666_PE_OperaFace", true, 5000, false));
-        
-        // Sad expressions
-        faceExpressions.put("sad", new FaceExpression("001_S2_Sad", true, 5000, false));
-        faceExpressions.put("very_sad", new FaceExpression("000_P5_HeadSad_A", true, 5000, false));
-        
-        // Shy expressions
-        faceExpressions.put("shy", new FaceExpression("000_P5_HeadShy_A", true, 5000, false));
-        faceExpressions.put("shy_hide", new FaceExpression("000_P5_HeadShy_B", true, 5000, false));
-        
-        // Other expressions
-        faceExpressions.put("hide", new FaceExpression("000_P5_HeadHide_A", true, 3000, true));
-        // Think: keep face visible for a moment (set Unity key here if available)
-        faceExpressions.put("think", new FaceExpression(null, true, 2000, false));
-        faceExpressions.put("surprised", new FaceExpression("666_SA_Shocked", true, 5000, false));
-        faceExpressions.put("angry", new FaceExpression("000_J3_MonkeyYellS", true, 5000, false));
-        faceExpressions.put("grimace", new FaceExpression("001_J1_Grimace", true, 5000, false));
-        
-        // Face-specific animations from motion list
-        faceExpressions.put("shrink", new FaceExpression("666_PE_Shrink", true, 5000, false));
-        // Remove body-motion IDs from face expressions until proper Unity keys are provided
-        faceExpressions.put("fear", new FaceExpression(null, true, 2000, false));
-        faceExpressions.put("disdain", new FaceExpression("666_EM_Disdain", true, 5000, false));
-        faceExpressions.put("curse", new FaceExpression("666_EM_Curse", true, 5000, false));
-        
-        // Window control expressions
-        faceExpressions.put("show_face", new FaceExpression(null, true, 0, false));
-        faceExpressions.put("hide_face", new FaceExpression(null, false, 0, true));
+        // Limit to only three expressions
+        // happy: use requested motion key (body motion that includes face)
+        faceExpressions.put("happy", new FaceExpression("joyH_Cheer", false, 0, false));
+        // think
+        faceExpressions.put("think", new FaceExpression("666_SA_Think", false, 0, false));
+        // sad
+        faceExpressions.put("sad", new FaceExpression("666_EM_Sad02", false, 0, false));
     }
     
     private void initializeLEDPatterns() {
-        // LED patterns for different emotions
+        // LED patterns for supported emotions only
         ledPatterns.put("happy", new LEDPattern(0x00FF00, 3, 200)); // Green blinks
         ledPatterns.put("sad", new LEDPattern(0x0000FF, 0, 0)); // Steady blue
-        ledPatterns.put("angry", new LEDPattern(0xFF0000, 5, 150)); // Fast red blinks
-        ledPatterns.put("surprised", new LEDPattern(0xFFFF00, 2, 500)); // Yellow blinks
-        ledPatterns.put("thinking", new LEDPattern(0x00FFFF, 0, 0)); // Steady cyan
+        ledPatterns.put("think", new LEDPattern(0x00FFFF, 0, 0)); // Steady cyan
     }
     
     /**
@@ -196,24 +170,16 @@ public class FaceExpressionManager {
             applyLEDPattern(ledPattern);
         }
         
-        // Use Unity face APIs
+        // Execute using body motion API to ensure animation shows
         try {
             if (faceExp.showWindow && robotAPI != null) {
                 ensureFaceVisible();
-            } else if (expression.name.equals("hide_face")) {
-                hideFace();
             }
 
-            if (faceExp.motionName != null) {
+            if (faceExp.motionName != null && robotAPI != null) {
                 Log.i(TAG, faceExp.motionName + " start");
-                IonCompleteListener.Stub listener = new IonCompleteListener.Stub() {
-                    @Override
-                    public void onComplete(String s) throws RemoteException {
-                        Log.i(TAG, faceExp.motionName + " success");
-                        ensureFaceVisible();
-                    }
-                };
-                if (robotAPI != null) robotAPI.UnityFaceManager().playMotion(faceExp.motionName, listener);
+                robotAPI.motionPlay(faceExp.motionName, true);
+                Log.i(TAG, faceExp.motionName + " success");
             }
 
             // If no motion key defined, honor duration as a simple delay
