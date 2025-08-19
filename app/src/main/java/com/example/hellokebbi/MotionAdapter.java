@@ -7,6 +7,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
@@ -19,6 +20,7 @@ import java.util.List;
  * RecyclerView adapter for displaying Kebbi robot motions in a grid
  */
 public class MotionAdapter extends RecyclerView.Adapter<MotionAdapter.MotionViewHolder> {
+    private static final String TAG = "HelloKebbi";
     
     private Context context;
     private NuwaRobotAPI mRobot;
@@ -111,47 +113,38 @@ public class MotionAdapter extends RecyclerView.Adapter<MotionAdapter.MotionView
             Toast.makeText(context, "Robot API not initialized", Toast.LENGTH_SHORT).show();
             return;
         }
-        
+
         if (!mRobot.isKiWiServiceReady()) {
             Toast.makeText(context, "Robot service not ready", Toast.LENGTH_SHORT).show();
             return;
         }
-        
+
         try {
             // Track last attempted motion for debugging
             lastAttemptedMotion = motionName;
-            
-            // Log comprehensive debug info
-            android.util.Log.d("MotionAdapter", "=== Motion Play Debug ===");
-            android.util.Log.d("MotionAdapter", "Motion name: " + motionName);
-            android.util.Log.d("MotionAdapter", "SDK ready: " + mRobot.isKiWiServiceReady());
-            android.util.Log.d("MotionAdapter", "Position: " + position);
-            
+
             // Stop any currently playing motion
             if (currentlyPlayingMotion != null) {
-                android.util.Log.d("MotionAdapter", "Stopping current motion: " + currentlyPlayingMotion);
                 mRobot.motionStop(true);
                 Thread.sleep(100); // Small delay to ensure stop completes
             }
-            
+
             // Play the new motion with autoFadeIn enabled for facial animations
-            android.util.Log.d("MotionAdapter", "Calling motionPlay with: " + motionName);
+            Log.i(TAG, motionName + " start");
             mRobot.motionPlay(motionName, true);
-            
+            Log.i(TAG, motionName + " success");
+
             // Update currently playing motion
             currentlyPlayingMotion = motionName;
             notifyDataSetChanged(); // Refresh all items to update button states
-            
+
             String description = MotionData.getMotionDescription(position);
-            Toast.makeText(context, "Playing: " + description + " (" + motionName + ")", 
+            Toast.makeText(context, "Playing: " + description + " (" + motionName + ")",
                          Toast.LENGTH_SHORT).show();
-                         
+
         } catch (Exception e) {
-            android.util.Log.e("MotionAdapter", "Exception in playMotion: " + e.getClass().getName());
-            android.util.Log.e("MotionAdapter", "Exception message: " + e.getMessage());
-            android.util.Log.e("MotionAdapter", "Motion that failed: " + motionName, e);
-            
-            Toast.makeText(context, "Error playing " + motionName + ": " + e.getMessage(), 
+            Log.e(TAG, motionName + " failure: " + e.getMessage());
+            Toast.makeText(context, "Error playing " + motionName + ": " + e.getMessage(),
                          Toast.LENGTH_LONG).show();
             // Reset state on error
             currentlyPlayingMotion = null;
@@ -170,7 +163,7 @@ public class MotionAdapter extends RecyclerView.Adapter<MotionAdapter.MotionView
                 notifyDataSetChanged(); // Refresh all items
                 Toast.makeText(context, "All motions stopped", Toast.LENGTH_SHORT).show();
             } catch (Exception e) {
-                Toast.makeText(context, "Error stopping motions: " + e.getMessage(), 
+                Toast.makeText(context, "Error stopping motions: " + e.getMessage(),
                              Toast.LENGTH_LONG).show();
             }
         }

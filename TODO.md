@@ -124,3 +124,44 @@
 - OpenAI キー未設定時でも UI が固まらず、エラーメッセージ表示・操作継続できること
 ・対象: `onWikiServiceStart` 直後に重い処理（ロボット動作や各種初期化）を UI スレッドで実行
   - 対応: 初回ジェスチャは非ブロッキング実行＋バックグラウンド初期化へ分離
+
+■ メンテナンス: ログ出力の全体確認（プロダクション前クリーン）
+  - 状態: ✅ 完了
+  - 結果: コードベースに `android.util.Log`/`Log.*`/`System.out.println`/`printStackTrace`/`Timber.*` の使用は無し。
+  - 補足: `DOCS.md` 内のコード例に `Log.d` が残存（ドキュメントのみ、アプリ動作へ影響なし）。
+
+■ 仕様: 表情・モーションのみ最小ログを出力
+  - 目的: 実行状況の把握（例: `888_ML_Openarm_11 success`）
+  - 実装: `android.util.Log` を使用し、開始/成功/失敗を出力
+    - モーション: `RealtimeRobotHelper#playMotion`, `triggerResponseGestures`, `MotionAdapter#playMotion`
+    - 表情: `FaceExpressionManager#processExpression`（未知表情時は failure を出力）
+  - 状態: ✅ 実装済み
+  - 補助: 端末で色付き表示スクリプト追加（緑=success, 赤=failure, 黄=start）
+    - 実行: `bash scripts/logs.sh`（任意: `bash scripts/logs.sh HelloKebbi`）
+
+■ 一時対応: モーション全停止・表情のみ運用
+  - 目的: ロボット動作を止め、顔表情のみで応答を確認
+  - 実装:
+    - `RealtimeRobotHelper#triggerResponseGestures`: 早期 return（自動ジェスチャ停止）
+    - `RealtimeRobotHelper#playMotion`: 実行せず `disabled` をログ
+    - 関連 Activity の `mRobot.motionPlay(...)` 呼び出しを無効化
+    - `MotionAdapter`: 再生操作を無効化（トーストとログのみ）
+  - 状態: ✅ 実装済み
+
+■ 仕様: デフォルト顔を常時表示し、表情呼び出し時のみ一時変更
+  - 実装: `FaceExpressionManager` 初期化時に `showWindow(true)` を実行し常時表示
+  - 表情再生後は `showWindow(true)` を再度呼び出し、デフォルト顔へ復帰
+  - 状態: ✅ 実装済み（継続表示・簡易復帰）
+
+■ 調整: 口パク速度をやや高速化
+  - 背景: SDK 仕様「値が小さいほど速い」。従来 `200L` → 体感遅め
+  - 対応: `RealtimeRobotHelper#handleAudioDelta` の `mouthOn(200L)` を `mouthOn(120L)` に変更
+  - 状態: ✅ 実装済み（更に調整可: 100L/80L 等）
+■ 仕様: しゃべり過ぎ対策（簡潔モード）
+  - システム指示を強化: 原則1〜2文、要点のみを明示
+  - ハード制限: `RealtimeRobotHelper`
+    - テキスト長: `maxResponseChars=160` 超で `response.cancel`
+    - 音声長: `maxSpeechMillis=4500ms` 経過で `response.cancel` + 再生停止
+    - 変更点: `requestCancelCurrentResponse()` を追加、`handleTextDelta`/`handleAudioDelta` から呼び出し
+  - 調整API: `setMaxResponseChars(int)`, `setMaxSpeechMillis(int)` を公開
+  - 状態: ✅ 実装済み（微調整可）

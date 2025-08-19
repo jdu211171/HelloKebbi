@@ -9,12 +9,12 @@ public class MotionData {
     // Default motions when robot motion list can't be loaded
     // Using known working motion from SDK example
     public static final String[] MOTION_LIST = {
-        "987_EN_HappyBirthdayWaltz" // Known working motion from SDK example
+        //"987_EN_HappyBirthdayWaltz" // Known working motion from SDK example
     };
     
     // Motion descriptions for UI display
     public static final String[] MOTION_DESCRIPTIONS = {
-        "Happy Birthday Waltz"
+        //"Happy Birthday Waltz"
     };
     
     /**

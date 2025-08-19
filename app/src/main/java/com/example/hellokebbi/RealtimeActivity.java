@@ -3,13 +3,13 @@ package com.example.hellokebbi;
 import android.Manifest;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
-import android.util.Log;
 import android.view.MenuItem;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
+import com.nuwarobotics.service.facecontrol.UnityFaceManager;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
@@ -154,22 +154,17 @@ public class RealtimeActivity extends AppCompatActivity {
                 public void onWikiServiceStart() {
                     runOnUiThread(() -> {
                         // Robot is ready
-                        Log.d("RealtimeActivity", "Robot ready, initializing RealtimeRobotHelper");
                         statusText.setText("Robot ready! Connect to Realtime API to start.");
                         connectButton.setEnabled(true);
-                        
+
                         // Initialize Realtime helper
                         realtimeHelper = new RealtimeRobotHelper(
                             RealtimeActivity.this, 
                             BuildConfig.OPENAI_API_KEY, 
                             mRobot
                         );
-                        Log.d("RealtimeActivity", "RealtimeRobotHelper initialized");
-                        
-                        // Welcome gesture
-                        if (mRobot != null && mRobot.isKiWiServiceReady()) {
-                            mRobot.motionPlay("888_ML_Openarm_11", false);
-                        }
+
+                        // Do not show face until user clicks Connect/Mic
                     });
                 }
                 
@@ -229,7 +224,9 @@ public class RealtimeActivity extends AppCompatActivity {
                 @Override
                 public void onWindowSurfaceReady() {}
                 @Override
-                public void onWindowSurfaceDestroy() {}
+                public void onWindowSurfaceDestroy() {
+                    try { UnityFaceManager.getInstance().hideUnity(); } catch (Exception ignored) {}
+                }
                 @Override
                 public void onLongPress(int type) {}
                 @Override
@@ -255,14 +252,10 @@ public class RealtimeActivity extends AppCompatActivity {
     }
     
     private void connectToRealtimeAPI() {
-        Log.d("RealtimeActivity", "connectToRealtimeAPI called");
         if (realtimeHelper == null) {
-            Log.e("RealtimeActivity", "Realtime helper is null!");
             Toast.makeText(this, "Realtime helper not initialized", Toast.LENGTH_SHORT).show();
             return;
         }
-        
-        Log.d("RealtimeActivity", "Starting connection to Realtime API");
         statusText.setText("Connecting to Realtime API...");
         connectButton.setEnabled(false);
         
@@ -277,10 +270,12 @@ public class RealtimeActivity extends AppCompatActivity {
                     connectButton.setText("Connected ✓");
                     connectButton.setEnabled(false);
                     conversationText.setText("Ready for conversation");
+                    // Show face when user connects
+                    try { UnityFaceManager.getInstance().showUnity(); } catch (Exception ignored) {}
                     
                     // Play connected gesture
                     if (mRobot != null && mRobot.isKiWiServiceReady()) {
-                        mRobot.motionPlay("joyH_Cheer", false);
+                        // Motions disabled
                     }
                 });
             }
@@ -343,7 +338,7 @@ public class RealtimeActivity extends AppCompatActivity {
                     
                     // Play error motion
                     if (mRobot != null && mRobot.isKiWiServiceReady()) {
-                        mRobot.motionPlay("888_ML_WOWBack_00", false);
+                        // Motions disabled
                     }
                 });
             }
@@ -382,14 +377,17 @@ public class RealtimeActivity extends AppCompatActivity {
                 return;
             }
             
+            // Start a fresh conversation (clear prior context), then start recording
+            if (realtimeHelper != null) {
+                realtimeHelper.startNewConversation();
+            }
+            try { UnityFaceManager.getInstance().showUnity(); } catch (Exception ignored) {}
             // Start recording with response callback
             realtimeHelper.startVoiceInput();
             voiceButton.setText("🔴 Listening...");
             voiceButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFFF0000));
             statusText.setText("Listening... Speak now!");
             conversationText.setText("🎤 Listening to you...");
-            
-            // Visual feedback gesture removed per spec (no auto 'listen to song')
             
             // Clear previous response
             currentResponse.setLength(0);
@@ -419,7 +417,7 @@ public class RealtimeActivity extends AppCompatActivity {
                         
                         // Play error motion
                         if (mRobot != null && mRobot.isKiWiServiceReady()) {
-                            mRobot.motionPlay("888_ML_WOWBack_00", false);
+                            // Motions disabled
                         }
                     });
                 }

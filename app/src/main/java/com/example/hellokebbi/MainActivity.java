@@ -3,12 +3,13 @@ package com.example.hellokebbi;
 import android.Manifest;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
-import android.util.Log;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.util.Log;
+import com.nuwarobotics.service.facecontrol.UnityFaceManager;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
@@ -19,6 +20,7 @@ import com.nuwarobotics.service.agent.NuwaRobotAPI;
 import com.nuwarobotics.service.agent.RobotEventListener;
 
 public class MainActivity extends AppCompatActivity {
+    private static final String TAG = "HelloKebbi";
 
     private NuwaRobotAPI mRobot;
     private RealtimeRobotHelper realtimeHelper;
@@ -117,22 +119,16 @@ public class MainActivity extends AppCompatActivity {
                     // SDK is ready
                     isSDKReady = true;
                     runOnUiThread(() -> {
-                        Log.d("MainActivity", "Robot ready, initializing RealtimeRobotHelper");
                         statusText.setText("Robot ready! Connect to Realtime API to start.");
                         connectButton.setEnabled(true);
-                        
+
                         // Initialize Realtime helper
                         realtimeHelper = new RealtimeRobotHelper(
                             MainActivity.this, 
                             BuildConfig.OPENAI_API_KEY, 
                             mRobot
                         );
-                        Log.d("MainActivity", "RealtimeRobotHelper initialized");
-                        
-                        // Welcome gesture
-                        if (mRobot != null && mRobot.isKiWiServiceReady()) {
-                            mRobot.motionPlay("888_ML_Openarm_11", false);
-                        }
+                        // Do not show face until user clicks Connect/Mic
                     });
                 }
 
@@ -172,10 +168,8 @@ public class MainActivity extends AppCompatActivity {
                 public void onCompleteOfMotionPlay(String motion) {
                     runOnUiThread(() -> statusText.setText("Motion complete: " + motion));
                     
-                    // Hide window after motion completes (required when autoFadeIn is true)
-                    if (mRobot != null) {
-                        mRobot.hideWindow(true);
-                    }
+                    // Keep Unity face visible
+                    try { UnityFaceManager.getInstance().showUnity(); } catch (Exception ignored) {}
                 }
 
                 @Override
@@ -185,10 +179,8 @@ public class MainActivity extends AppCompatActivity {
                 public void onErrorOfMotionPlay(int errorCode) {
                     runOnUiThread(() -> statusText.setText("Motion error: " + errorCode));
                     
-                    // Hide window on error (required when autoFadeIn is true)
-                    if (mRobot != null) {
-                        mRobot.hideWindow(true);
-                    }
+                    // Keep Unity face visible
+                    try { UnityFaceManager.getInstance().showUnity(); } catch (Exception ignored) {}
                 }
 
                 @Override
@@ -219,7 +211,9 @@ public class MainActivity extends AppCompatActivity {
                 public void onWindowSurfaceReady() {}
 
                 @Override
-                public void onWindowSurfaceDestroy() {}
+                public void onWindowSurfaceDestroy() {
+                    try { UnityFaceManager.getInstance().hideUnity(); } catch (Exception ignored) {}
+                }
 
                 @Override
                 public void onLongPress(int type) {}
@@ -271,14 +265,11 @@ public class MainActivity extends AppCompatActivity {
     }
     
     private void connectToRealtimeAPI() {
-        Log.d("MainActivity", "connectToRealtimeAPI called");
         if (realtimeHelper == null) {
-            Log.e("MainActivity", "Realtime helper is null!");
             Toast.makeText(this, "Realtime helper not initialized", Toast.LENGTH_SHORT).show();
             return;
         }
         
-        Log.d("MainActivity", "Starting connection to Realtime API");
         statusText.setText("Connecting to Realtime API...");
         connectButton.setEnabled(false);
         
@@ -293,10 +284,12 @@ public class MainActivity extends AppCompatActivity {
                     connectButton.setText("Connected ✓");
                     connectButton.setEnabled(false);
                     conversationText.setText("Ready for conversation");
+                    // Show face when user connects
+                    try { UnityFaceManager.getInstance().showUnity(); } catch (Exception ignored) {}
                     
                     // Play connected gesture
                     if (mRobot != null && mRobot.isKiWiServiceReady()) {
-                        mRobot.motionPlay("joyH_Cheer", false);
+                        // Motions disabled
                     }
                 });
             }
@@ -359,7 +352,7 @@ public class MainActivity extends AppCompatActivity {
                     
                     // Play error motion
                     if (mRobot != null && mRobot.isKiWiServiceReady()) {
-                        mRobot.motionPlay("888_ML_WOWBack_00", false);
+                        // Motions disabled
                     }
                 });
             }
@@ -398,6 +391,11 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
             
+            // Start a fresh conversation (clear prior context), then start recording
+            if (realtimeHelper != null) {
+                realtimeHelper.startNewConversation();
+            }
+            try { UnityFaceManager.getInstance().showUnity(); } catch (Exception ignored) {}
             // Start recording with response callback
             realtimeHelper.startVoiceInput();
             voiceButton.setText("🔴 Listening...");
@@ -435,7 +433,7 @@ public class MainActivity extends AppCompatActivity {
                         
                         // Play error motion
                         if (mRobot != null && mRobot.isKiWiServiceReady()) {
-                            mRobot.motionPlay("888_ML_WOWBack_00", false);
+                            // Motions disabled
                         }
                     });
                 }

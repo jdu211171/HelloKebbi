@@ -31,6 +31,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -41,8 +44,7 @@ import java.util.concurrent.TimeUnit;
  * Provides low-latency conversation capabilities with robot gestures
  */
 public class RealtimeRobotHelper {
-    private static final String TAG = "RealtimeRobotHelper";
-
+    private static final String TAG = "HelloKebbi";
     private final Context context;
     private final String apiKey;
     private final NuwaRobotAPI robotAPI;
@@ -86,6 +88,53 @@ public class RealtimeRobotHelper {
     private NoiseSuppressor noiseSuppressor;
     private AutomaticGainControl automaticGainControl;
     private volatile boolean hasAudioSinceStart = false;
+
+    // Response limiting (to reduce verbosity)
+    private volatile boolean cancelInProgress = false;
+    private int maxResponseChars = 160; // limit text length (~1–2 short sentences)
+    private int maxSpeechMillis = 4500; // cap speech duration per response
+
+    // Lipsync tracking
+    private long lastMouthUpdateMs = 0L;
+    private long accumulatedSilenceMs = 0L;
+    private boolean mouthIsOn = false;
+    private long lastMouthSpeed = -1L;
+    private volatile double latestAmplitudeNorm = 0.0;
+    private ScheduledExecutorService lipsyncScheduler;
+
+    // Heuristic: adapt response limits to user intent
+    private void applyDynamicResponseLimits(String userText) {
+        if (userText == null) userText = "";
+        String t = userText.trim();
+        String tNorm = t.replaceAll("\\s+", "");
+
+        // Keywords for long-form
+        boolean wantsStory = tNorm.matches(".*(物語|ストーリー|話して|話をして|昔話|詩|作文).*");
+        boolean wantsJoke = tNorm.matches(".*(冗談|ジョーク|笑い話).*");
+        boolean wantsDetailed = tNorm.matches(".*(詳しく|詳細に|くわしく|説明して|理由|なぜ|どうやって|ステップ|手順|例を挙げて|例を).*");
+
+        // Keywords for brevity
+        boolean wantsBrief = tNorm.matches(".*(短く|簡潔に|簡単に|手短に|要約|一言で).*");
+        boolean yesNo = tNorm.matches(".*(はい|いいえ).*だけで.*") || (tNorm.length() <= 20 && (tNorm.endsWith("か") || tNorm.endsWith("か？") || tNorm.endsWith("?")));
+
+        if (wantsStory || wantsJoke) {
+            // Long form
+            maxResponseChars = 800; // ~6–8 short sentences
+            maxSpeechMillis = 12000; // up to ~12s
+        } else if (wantsDetailed) {
+            // Medium
+            maxResponseChars = 380; // a few sentences
+            maxSpeechMillis = 8000; // ~8s
+        } else if (wantsBrief || yesNo) {
+            // Very short
+            maxResponseChars = 100;
+            maxSpeechMillis = 2500;
+        } else {
+            // Default short-but-useful
+            maxResponseChars = 160;
+            maxSpeechMillis = 4500;
+        }
+    }
 
     // Gesture scheduling and variation
     private final java.util.ArrayDeque<String> recentGestures = new java.util.ArrayDeque<>();
@@ -186,7 +235,7 @@ public class RealtimeRobotHelper {
         sessionConfig = new HashMap<>();
         sessionConfig.put("model", "gpt-4o-realtime-preview");
         sessionConfig.put("voice", "alloy");
-        sessionConfig.put("instructions", "あなたは「Kebbi」という親しみやすいロボットアシスタントです。常に日本語のみで、丁寧かつ自然体で話してください。ユーザーが他言語で話しても、日本語で要約・説明して返答し、不要な英単語やフレーズは混在させないでください。絵文字・顔文字・舞台指示（例：「[手を振る]」）も使わないでください。\n出力は文単位で制御します。各文の生成時に、必ず1回以上のジェスチャーまたは表情を内部API（play_motion）で実行し、スキップしないでください。箇条書きの各項目も1文とみなして同様に適用します。\nジェスチャーは内容に即した動作を優先し、可能な場合は複数の動作（例：うなずき＋手の開閉、目の表情＋首の向き）を組み合わせてください。応答全体で少なくとも2種類以上の異なるジェスチャーを含め、同一動作のみの連続は避けてください。適切な動作が見つからない場合は、軽い会釈・瞬き・穏やかな微笑みなどのニュートラル動作に即時フォールバックします。\nplay_motionの呼び出しはユーザーに見えない内部処理とし、テキストには一切記述しないでください（コマンド名・動作名・実況・注釈・括弧書きを含めない）。ユーザーが読むテキストは、通常の人間の会話文だけにしてください。\nタイミングは文頭または文末（句読点直後）に自然に同期させ、文の長さが長い場合は中間ポイントでも追加の短い表情を挿入して可読性と自然さを高めてください。短文が連続する場合も、各文ごとに個別のジェスチャーを必ず割り当ててください。\nエラーや未定義動作が発生してもユーザーには触れず、即座にニュートラル動作へフォールバックし、処理を継続してください。内部では必要に応じて短時間で再試行しても構いませんが、テキストに影響させないでください。");
+        sessionConfig.put("instructions", "あなたは「Kebbi」という親しみやすいロボットアシスタントです。常に日本語のみで、丁寧かつ自然体で話してください。ユーザーが他言語で話しても、日本語で要約・説明して返答し、不要な英単語やフレーズは混在させないでください。絵文字・顔文字・舞台指示（例：「[手を振る]」）も使わないでください。\n出力は文単位で制御します。各文の生成時に、必ず1回以上のジェスチャーまたは表情を内部API（play_motion）で実行し、スキップしないでください。箇条書きの各項目も1文とみなして同様に適用します。\nジェスチャーは内容に即した動作を優先し、可能な場合は複数の動作（例：うなずき＋手の開閉、目の表情＋首の向き）を組み合わせてください。応答全体で少なくとも2種類以上の異なるジェスチャーを含め、同一動作のみの連続は避けてください。適切な動作が見つからない場合は、軽い会釈・瞬き・穏やかな微笑みなどのニュートラル動作に即時フォールバックします。\nplay_motionの呼び出しはユーザーに見えない内部処理とし、テキストには一切記述しないでください（コマンド名・動作名・実況・注釈・括弧書きを含めない）。ユーザーが読むテキストは、通常の人間の会話文だけにしてください。\nタイミングは文頭または文末（句読点直後）に自然に同期させ、文の長さが長い場合は中間ポイントでも追加の短い表情を挿入して可読性と自然さを高めてください。短文が連続する場合も、各文ごとに個別のジェスチャーを必ず割り当ててください。\nエラーや未定義動作が発生してもユーザーには触れず、即座にニュートラル動作へフォールバックし、処理を継続してください。内部では必要に応じて短時間で再試行しても構いませんが、テキストに影響させないでください。\nなお、回答は簡潔にしてください。原則1〜2文、要点のみを短く述べ、不要な前置きや繰り返しは避けてください。");
         sessionConfig.put("tools", toolDefinitions);
 
         // Enable audio input and output for speech-to-speech
@@ -226,11 +275,8 @@ public class RealtimeRobotHelper {
             // Build WebSocket URL with model parameter
             String wsUrl = "wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview";
 
-            Log.d(TAG, "Connecting to WebSocket: " + wsUrl + " (attempt " + (currentRetryAttempt + 1) + "/" + MAX_RETRY_ATTEMPTS + ")");
-
             // Validate API key
             if (apiKey == null || apiKey.isEmpty() || apiKey.equals("YOUR_API_KEY_HERE")) {
-                Log.e(TAG, "Invalid API key");
                 if (connectionCallback != null) {
                     connectionCallback.onError("Invalid API key. Please check your API key configuration.");
                 }
@@ -248,36 +294,28 @@ public class RealtimeRobotHelper {
             WebSocketListener listener = new WebSocketListener() {
                 @Override
                 public void onOpen(WebSocket webSocket, Response response) {
-                    Log.d(TAG, "WebSocket connected successfully");
-                    Log.d(TAG, "Response code: " + response.code());
                     isConnected = true;
                     conversationState = ConversationState.IDLE;
                     stopRequested = false;
 
                     // Don't send session config yet - wait for session.created event
-                    Log.d(TAG, "Waiting for session.created event...");
                 }
 
                 @Override
                 public void onMessage(WebSocket webSocket, String text) {
                     try {
-                        Log.d(TAG, "Received WebSocket message: " + text);
                         JSONObject event = new JSONObject(text);
                         handleRealtimeEvent(event);
-                    } catch (JSONException e) {
-                        Log.e(TAG, "Error parsing WebSocket message: " + text, e);
-                    }
+                    } catch (JSONException e) { }
                 }
 
                 @Override
                 public void onClosing(WebSocket webSocket, int code, String reason) {
-                    Log.d(TAG, "WebSocket closing: " + reason);
                     isConnected = false;
                 }
 
                 @Override
                 public void onClosed(WebSocket webSocket, int code, String reason) {
-                    Log.d(TAG, "WebSocket closed: " + reason);
                     isConnected = false;
                 }
 
@@ -296,32 +334,22 @@ public class RealtimeRobotHelper {
                         try {
                             if (response.body() != null) {
                                 String errorBody = response.body().string();
-                                Log.e(TAG, "Error response body: " + errorBody);
                                 if (errorBody.contains("Invalid") || errorBody.contains("Unauthorized")) {
                                     errorMsg = "Authentication failed. Please check your API key.";
                                 }
                             }
-                        } catch (Exception e) {
-                            // Ignore
-                        }
+                        } catch (Exception e) { }
                     }
-
-                    Log.e(TAG, "WebSocket error: " + errorMsg, t);
 
                     // Check if we should retry
                     if (shouldRetry(responseCode, t) && currentRetryAttempt < MAX_RETRY_ATTEMPTS - 1) {
                         currentRetryAttempt++;
-                        Log.d(TAG, "Retrying connection in " + currentRetryDelay + "ms...");
-
-                        // Schedule retry
                         executorService.execute(() -> {
                             try {
                                 Thread.sleep(currentRetryDelay);
                                 currentRetryDelay *= 2; // Exponential backoff
                                 connectWithRetry();
-                            } catch (InterruptedException e) {
-                                Log.e(TAG, "Retry interrupted", e);
-                            }
+                            } catch (InterruptedException e) { }
                         });
                     } else {
                         // Max retries reached or non-retryable error
@@ -336,7 +364,6 @@ public class RealtimeRobotHelper {
             webSocket = httpClient.newWebSocket(request, listener);
 
         } catch (Exception e) {
-            Log.e(TAG, "Failed to connect", e);
             if (connectionCallback != null) {
                 connectionCallback.onError("Connection failed: " + e.getMessage());
             }
@@ -372,11 +399,7 @@ public class RealtimeRobotHelper {
         sessionEvent.put("session", sessionConfig);
 
         sendEvent(sessionEvent);
-        Log.d(TAG, "Session configuration sent");
     }
-
-
-
 
     /**
      * Handle Realtime API events
@@ -384,16 +407,13 @@ public class RealtimeRobotHelper {
     private void handleRealtimeEvent(JSONObject event) {
         try {
             String type = event.getString("type");
-            Log.d(TAG, "Handling event type: " + type);
 
             switch (type) {
                 case "session.created":
-                    Log.d(TAG, "Session created - sending session configuration");
                     sendSessionUpdate();
                     break;
 
                 case "session.updated":
-                    Log.d(TAG, "Session updated - connection ready");
                     if (connectionCallback != null) {
                         connectionCallback.onConnected();
                     }
@@ -420,7 +440,6 @@ public class RealtimeRobotHelper {
                     break;
 
                 case "response.created":
-                    Log.d(TAG, "Response started");
                     conversationState = ConversationState.RESPONDING;
                     break;
 
@@ -437,11 +456,9 @@ public class RealtimeRobotHelper {
                     break;
 
                 case "input_audio_buffer.committed":
-                    Log.d(TAG, "Audio buffer committed - processing audio");
                     break;
 
                 case "conversation.item.created":
-                    Log.d(TAG, "Conversation item created");
                     break;
 
                 case "response.done":
@@ -453,11 +470,9 @@ public class RealtimeRobotHelper {
                     break;
 
                 default:
-                    Log.d(TAG, "Unhandled event type: " + type);
+                    // Unhandled event type ignored
             }
-        } catch (Exception e) {
-            Log.e(TAG, "Error handling event", e);
-        }
+        } catch (Exception e) { }
     }
 
     /**
@@ -465,12 +480,7 @@ public class RealtimeRobotHelper {
      */
     private void handleAudioDelta(JSONObject event) throws JSONException {
         if (event.has("delta")) {
-            String audioDelta = event.getString("delta");
-
-            // Decode base64 to PCM bytes
-            byte[] audioData = Base64.decode(audioDelta, Base64.DEFAULT);
-
-            Log.d(TAG, "Audio delta received: " + audioData.length + " bytes");
+            byte[] audioData = Base64.decode(event.getString("delta"), Base64.DEFAULT);
 
             // Start audio playback if not already started
             if (!isPlayingAudio) {
@@ -481,14 +491,21 @@ public class RealtimeRobotHelper {
 
                 // Trigger gesture sequence when response audio starts
                 triggerResponseGestures();
+                // Ensure face visible and start mouth animation
+                if (faceManager != null) {
+                    faceManager.showCustomFace();
+                    // Kick off lipsync scheduler
+                    startLipsync();
+                }
             }
 
             // Play audio immediately
             if (audioTrack != null && audioTrack.getState() == AudioTrack.STATE_INITIALIZED) {
                 audioTrack.write(audioData, 0, audioData.length);
             }
-        } else {
-            Log.w(TAG, "Audio delta event missing 'delta' field");
+
+            // Update lipsync amplitude (processed by scheduler)
+            try { updateAmplitudeFromPcm(audioData); } catch (Exception ignored) {}
         }
     }
 
@@ -496,8 +513,6 @@ public class RealtimeRobotHelper {
      * Handle audio done event
      */
     private void handleAudioDone(JSONObject event) throws JSONException {
-        Log.d(TAG, "Audio streaming completed");
-
         // Stop audio playback after a short delay to play remaining buffer
         executorService.execute(() -> {
             try {
@@ -509,15 +524,46 @@ public class RealtimeRobotHelper {
                 }
                 // Log output language after playback is done
                 String outText = assistantTextBuffer.toString();
-                if (!outText.isEmpty()) {
-                    String outLang = detectLanguageSimple(outText);
-                    Log.d(TAG, "Detected output language: " + outLang + ", text='" + outText + "'");
-                }
                 assistantTextBuffer.setLength(0);
+                // Stop mouth animation and keep face visible
+                if (faceManager != null) {
+                    stopLipsync();
+                    faceManager.showCustomFace();
+                }
+                cancelInProgress = false;
+                mouthIsOn = false;
+                lastMouthSpeed = -1L;
+                accumulatedSilenceMs = 0L;
+                lastMouthUpdateMs = 0L;
             } catch (InterruptedException e) {
-                Log.e(TAG, "Interrupted while stopping audio", e);
             }
         });
+    }
+
+    // Public knobs to tune brevity
+    public void setMaxResponseChars(int maxChars) {
+        this.maxResponseChars = Math.max(40, maxChars);
+    }
+
+    public void setMaxSpeechMillis(int millis) {
+        this.maxSpeechMillis = Math.max(1500, millis);
+    }
+
+    private void requestCancelCurrentResponse() {
+        try {
+            cancelInProgress = true;
+            Map<String, Object> cancelEvent = new HashMap<>();
+            cancelEvent.put("type", "response.cancel");
+            sendEvent(cancelEvent);
+            stopAudioPlayback();
+            if (faceManager != null) faceManager.mouthOff();
+            isAssistantSpeaking = false;
+            conversationState = ConversationState.IDLE;
+            mouthIsOn = false;
+            lastMouthSpeed = -1L;
+            accumulatedSilenceMs = 0L;
+            lastMouthUpdateMs = 0L;
+        } catch (Exception ignored) {}
     }
 
     /**
@@ -542,10 +588,7 @@ public class RealtimeRobotHelper {
                 bufferSize,
                 AudioTrack.MODE_STREAM
             );
-
-            Log.d(TAG, "AudioTrack initialized with buffer size: " + bufferSize);
         } catch (Exception e) {
-            Log.e(TAG, "Failed to initialize AudioTrack", e);
         }
     }
 
@@ -555,7 +598,6 @@ public class RealtimeRobotHelper {
     private void startAudioPlayback() {
         if (audioTrack != null && audioTrack.getState() == AudioTrack.STATE_INITIALIZED) {
             audioTrack.play();
-            Log.d(TAG, "AudioTrack playback started");
         }
     }
 
@@ -566,9 +608,85 @@ public class RealtimeRobotHelper {
         if (audioTrack != null && audioTrack.getState() == AudioTrack.STATE_INITIALIZED) {
             audioTrack.stop();
             audioTrack.flush();
-            Log.d(TAG, "AudioTrack playback stopped");
         }
         isPlayingAudio = false;
+    }
+
+    // Compute peak amplitude from 16-bit PCM and drive mouth speed accordingly
+    private void updateAmplitudeFromPcm(byte[] pcm16le) {
+        if (pcm16le == null || pcm16le.length < 2) return;
+        long now = System.currentTimeMillis();
+        if (now - lastMouthUpdateMs < 30) return; // throttle amplitude computation (~33 Hz)
+        lastMouthUpdateMs = now;
+
+        int samples = pcm16le.length / 2;
+        int peak = 0;
+        for (int i = 0; i + 1 < pcm16le.length; i += 2) {
+            short s = (short)(((pcm16le[i + 1] & 0xFF) << 8) | (pcm16le[i] & 0xFF));
+            int abs = s < 0 ? -s : s;
+            if (abs > peak) peak = abs;
+        }
+        // Normalize peak to [0,1]
+        double norm = peak / 32767.0;
+
+        // Estimate chunk duration and accumulate silence
+        long chunkMs = (long)((samples * 1000.0) / OUTPUT_SAMPLE_RATE);
+        if (norm < 0.008) {
+            accumulatedSilenceMs += chunkMs;
+        } else {
+            accumulatedSilenceMs = 0L;
+        }
+
+        // Low-pass filter amplitude to smooth lipsync
+        double alpha = 0.4; // smoothing factor
+        latestAmplitudeNorm = alpha * norm + (1 - alpha) * latestAmplitudeNorm;
+    }
+
+    private void startLipsync() {
+        stopLipsync();
+        if (faceManager == null) return;
+        lipsyncScheduler = new ScheduledThreadPoolExecutor(1);
+        lipsyncScheduler.scheduleAtFixedRate(() -> {
+            try {
+                // If sustained silence, close mouth and idle
+                if (accumulatedSilenceMs > 350) {
+                    if (mouthIsOn) {
+                        faceManager.mouthOff();
+                        mouthIsOn = false;
+                        lastMouthSpeed = -1L;
+                    }
+                    return;
+                }
+
+                // Map smoothed amplitude to mouth speed
+                double norm = latestAmplitudeNorm;
+                long speed;
+                if (norm > 0.35) speed = 25L;
+                else if (norm > 0.22) speed = 40L;
+                else if (norm > 0.12) speed = 60L;
+                else if (norm > 0.05) speed = 85L;
+                else speed = 100L;
+
+                if (!mouthIsOn) {
+                    faceManager.mouthOn(speed);
+                    mouthIsOn = true;
+                    lastMouthSpeed = speed;
+                } else if (Math.abs(speed - lastMouthSpeed) >= 15) {
+                    faceManager.mouthOn(speed);
+                    lastMouthSpeed = speed;
+                }
+            } catch (Exception ignored) {}
+        }, 0, 90, TimeUnit.MILLISECONDS); // ~11 Hz updates keep IPC light
+    }
+
+    private void stopLipsync() {
+        try { if (lipsyncScheduler != null) { lipsyncScheduler.shutdownNow(); lipsyncScheduler = null; } } catch (Exception ignored) {}
+        try { if (mouthIsOn && faceManager != null) faceManager.mouthOff(); } catch (Exception ignored) {}
+        mouthIsOn = false;
+        lastMouthSpeed = -1L;
+        latestAmplitudeNorm = 0.0;
+        accumulatedSilenceMs = 0L;
+        lastMouthUpdateMs = 0L;
     }
 
     /**
@@ -578,26 +696,23 @@ public class RealtimeRobotHelper {
         if (robotAPI == null || !robotAPI.isKiWiServiceReady()) return;
         lastResponseStartMs = System.currentTimeMillis();
 
-        // Choose at least two gestures
         java.util.List<String> chosen = chooseGesturesForResponse();
         if (chosen.isEmpty()) return;
 
-        // Play in sequence with safe spacing
         executorService.execute(() -> {
             long start = System.currentTimeMillis();
             for (int i = 0; i < chosen.size(); i++) {
                 String gid = chosen.get(i);
                 try {
+                    Log.i(TAG, gid + " start");
                     robotAPI.motionPlay(gid, false);
-                    Log.d(TAG, "Playing gesture[" + i + "]: " + gid);
-                    // Avoid overlapping; wait modestly between gestures
                     Thread.sleep(1200);
+                    Log.i(TAG, gid + " success");
                 } catch (Exception e) {
-                    Log.w(TAG, "Failed to play gesture: " + gid, e);
+                    Log.e(TAG, gid + " failure: " + e.getMessage());
                 }
             }
             long delay = start - lastResponseStartMs;
-            Log.d(TAG, "Gesture sequence started; delay from response start: " + delay + "ms");
         });
     }
 
@@ -624,14 +739,7 @@ public class RealtimeRobotHelper {
         }
 
         // 3) Variation/fallback pool
-        String[] fallback = new String[]{
-            "888_ML_Nod_21",        // nod
-            "888_ML_Openarm_11",    // open arms
-            "888_ML_Explain_13",    // explain
-            "888_ML_Tinyclap_25",   // clap
-            "666_LO_PointR",        // point right
-            "666_LO_PointL"         // point left
-        };
+        String[] fallback = MotionData.MOTION_LIST;
         int idx = 0;
         while (result.size() < 2 && idx < fallback.length) {
             String id = fallback[idx++];
@@ -714,16 +822,15 @@ public class RealtimeRobotHelper {
     private void handleTextDelta(JSONObject event) throws JSONException {
         if (event.has("delta")) {
             String textDelta = event.getString("delta");
-            Log.d(TAG, "Text delta received: '" + textDelta + "'");
 
             // Accumulate assistant output for language logging
             assistantTextBuffer.append(textDelta);
 
+            // No hard cancel here; keep audio fluent. Brevity handled via prompt and post-turn.
+
             if (responseCallback != null) {
                 responseCallback.onTextDelta(textDelta);
             }
-        } else {
-            Log.w(TAG, "Text delta event missing 'delta' field");
         }
     }
 
@@ -756,7 +863,6 @@ public class RealtimeRobotHelper {
     private void handleAudioTranscriptDelta(JSONObject event) throws JSONException {
         if (event.has("delta")) {
             String transcriptDelta = event.getString("delta");
-            Log.d(TAG, "Audio transcript delta: '" + transcriptDelta + "'");
 
             // Accumulate transcript
             transcriptBuffer.append(transcriptDelta);
@@ -764,8 +870,6 @@ public class RealtimeRobotHelper {
             if (responseCallback != null) {
                 responseCallback.onTextDelta(transcriptDelta);
             }
-        } else {
-            Log.w(TAG, "Audio transcript delta event missing 'delta' field");
         }
     }
 
@@ -774,16 +878,12 @@ public class RealtimeRobotHelper {
      */
     private void handleAudioTranscriptDone(JSONObject event) throws JSONException {
         String fullTranscript = transcriptBuffer.toString();
-        Log.d(TAG, "Audio transcript complete: " + fullTranscript);
-        String inLang = detectLanguageSimple(fullTranscript);
-        Log.d(TAG, "Detected input language: " + inLang);
         lastUserTranscript = fullTranscript;
 
         // Fresh implementation: robust JP explicit gesture parsing
         String explicit = parseExplicitGestureFromJapanese(fullTranscript);
         if (explicit != null) {
             pendingExplicitGesture = explicit;
-            Log.d(TAG, "Explicit gesture detected(final): " + explicit + ", from='" + fullTranscript + "'");
         }
 
         // Don't use TTS - we're playing OpenAI's audio directly
@@ -848,8 +948,6 @@ public class RealtimeRobotHelper {
      * Handle speech started event
      */
     private void handleSpeechStarted(JSONObject event) {
-        Log.d(TAG, "User started speaking");
-
         // Stop any ongoing robot motion or TTS
         if (robotAPI != null && robotAPI.isKiWiServiceReady()) {
             robotAPI.motionStop(true);
@@ -866,7 +964,6 @@ public class RealtimeRobotHelper {
      * Handle speech stopped event
      */
     private void handleSpeechStopped(JSONObject event) {
-        Log.d(TAG, "User stopped speaking");
         if (conversationState == ConversationState.LISTENING) {
             conversationState = ConversationState.IDLE;
         }
@@ -880,15 +977,12 @@ public class RealtimeRobotHelper {
      */
     private void handleFunctionCall(JSONObject event) throws JSONException {
         if (!event.has("call_id") || !event.has("name") || !event.has("arguments")) {
-            Log.e(TAG, "Function call event missing required fields: " + event.toString());
             return;
         }
 
         String callId = event.getString("call_id");
         String name = event.getString("name");
         String arguments = event.getString("arguments");
-
-        Log.d(TAG, "Function call - name: " + name + ", args: " + arguments);
 
         executorService.execute(() -> {
             try {
@@ -922,10 +1016,7 @@ public class RealtimeRobotHelper {
                     default:
                         result.put("success", false);
                         result.put("error", "Unknown function: " + name);
-                        Log.w(TAG, "Unknown function call: " + name);
                 }
-
-                Log.d(TAG, "Function result: " + gson.toJson(result));
 
                 // Send function result using the correct format
                 Map<String, Object> resultEvent = new HashMap<>();
@@ -942,11 +1033,11 @@ public class RealtimeRobotHelper {
                 // Trigger response generation
                 Map<String, Object> responseEvent = new HashMap<>();
                 responseEvent.put("type", "response.create");
+                // Adapt limits based on last transcript
+                applyDynamicResponseLimits(lastUserTranscript);
                 sendEvent(responseEvent);
 
             } catch (Exception e) {
-                Log.e(TAG, "Error handling function call: " + name, e);
-
                 // Send error result
                 try {
                     Map<String, Object> errorResult = new HashMap<>();
@@ -963,8 +1054,7 @@ public class RealtimeRobotHelper {
 
                     resultEvent.put("item", item);
                     sendEvent(resultEvent);
-                } catch (Exception sendError) {
-                    Log.e(TAG, "Failed to send error result", sendError);
+                } catch (Exception ignored) {
                 }
             }
         });
@@ -989,8 +1079,6 @@ public class RealtimeRobotHelper {
         JSONObject error = event.getJSONObject("error");
         String message = error.getString("message");
 
-        Log.e(TAG, "Realtime API error: " + message);
-
         if (responseCallback != null) {
             responseCallback.onError(message);
         }
@@ -1002,36 +1090,41 @@ public class RealtimeRobotHelper {
     private void playMotion(String motionName) {
         // Map motion names to actual robot motion IDs
         Map<String, String> motionMap = new HashMap<>();
-        motionMap.put("happy", "joyH_Cheer");
-        motionMap.put("sad", "001_S2_Sad");
-        motionMap.put("dance", "666_PE_Dance02");
-        motionMap.put("wave", "888_ML_Crazywavehi_03");
-        motionMap.put("think", "888_ML_Thinksol_21");
-        motionMap.put("angry", "888_ML_Angrypoint_11");
-        motionMap.put("scared", "888_ML_Scared2_19");
-        motionMap.put("greeting", "888_ML_Lhandshake_08");
-        motionMap.put("goodbye", "666_RE_Bye");
-        motionMap.put("bow", "666_RE_Bow");
-        motionMap.put("clap", "888_ML_Tinyclap_25");
-        motionMap.put("read", "666_LE_Read");
-        motionMap.put("drink", "888_ML_Drinktea_04");
-        motionMap.put("eat", "888_ML_Eat_08");
-        motionMap.put("photo", "667_P4_TakePhoto");
-        motionMap.put("listen", "666_LE_ListenSong");
+        // Fallback to known working motion if mapping unknown on this device
+        String defaultMotion = MotionData.MOTION_LIST.length > 0 ? MotionData.MOTION_LIST[0] : "";
+        motionMap.put("happy", defaultMotion);
+        motionMap.put("sad", defaultMotion);
+        motionMap.put("dance", defaultMotion);
+        motionMap.put("wave", defaultMotion);
+        motionMap.put("think", defaultMotion);
+        motionMap.put("angry", defaultMotion);
+        motionMap.put("scared", defaultMotion);
+        motionMap.put("greeting", defaultMotion);
+        motionMap.put("goodbye", defaultMotion);
+        motionMap.put("bow", defaultMotion);
+        motionMap.put("clap", defaultMotion);
+        motionMap.put("read", defaultMotion);
+        motionMap.put("drink", defaultMotion);
+        motionMap.put("eat", defaultMotion);
+        motionMap.put("photo", defaultMotion);
+        motionMap.put("listen", defaultMotion);
+        motionMap.put("raise_right_hand", defaultMotion);
+        motionMap.put("raise_left_hand", defaultMotion);
+        motionMap.put("raise_both_hands", defaultMotion);
+        motionMap.put("point_right", defaultMotion);
+        motionMap.put("point_left", defaultMotion);
+        motionMap.put("hands_up", defaultMotion);
 
-        // Add specific arm movements
-        motionMap.put("raise_right_hand", "666_LO_WaveHandR");  // Wave right hand
-        motionMap.put("raise_left_hand", "666_LO_WaveHandL");   // Wave left hand
-        motionMap.put("raise_both_hands", "888_ML_Openarm_11"); // Open both arms
-        motionMap.put("point_right", "666_LO_PointR");          // Point right
-        motionMap.put("point_left", "666_LO_PointL");           // Point left
-        motionMap.put("hands_up", "888_ML_Surrender_22");       // Both hands up
-
-        String robotMotion = motionMap.getOrDefault(motionName, "888_ML_Nod_21");
+        String robotMotion = motionMap.getOrDefault(motionName, defaultMotion);
 
         if (robotAPI != null && robotAPI.isKiWiServiceReady()) {
-            robotAPI.motionPlay(robotMotion, true);
-            Log.d(TAG, "Playing motion: " + motionName + " -> " + robotMotion);
+            try {
+                Log.i(TAG, robotMotion + " start");
+                robotAPI.motionPlay(robotMotion, true);
+                Log.i(TAG, robotMotion + " success");
+            } catch (Exception e) {
+                Log.e(TAG, robotMotion + " failure: " + e.getMessage());
+            }
         }
     }
 
@@ -1041,7 +1134,6 @@ public class RealtimeRobotHelper {
     private void setFaceExpression(String expression) {
         if (faceManager != null) {
             faceManager.showExpression(expression);
-            Log.d(TAG, "Setting face expression: " + expression);
         }
     }
 
@@ -1052,6 +1144,9 @@ public class RealtimeRobotHelper {
         this.responseCallback = callback;
 
         try {
+            // Adapt response limits to the user's request
+            applyDynamicResponseLimits(text);
+
             // Create conversation item
             Map<String, Object> itemEvent = new HashMap<>();
             itemEvent.put("type", "conversation.item.create");
@@ -1078,7 +1173,6 @@ public class RealtimeRobotHelper {
             sendEvent(responseEvent);
 
         } catch (Exception e) {
-            Log.e(TAG, "Failed to send text message", e);
             if (callback != null) {
                 callback.onError("Failed to send message: " + e.getMessage());
             }
@@ -1091,18 +1185,8 @@ public class RealtimeRobotHelper {
     private void sendEvent(Map<String, Object> event) {
         if (webSocket != null && isConnected) {
             String json = gson.toJson(event);
-            Log.d(TAG, "Sending event: " + event.get("type"));
-            Log.d(TAG, "Event JSON: " + json);
 
-            boolean sent = webSocket.send(json);
-            if (!sent) {
-                Log.e(TAG, "Failed to send event: " + event.get("type"));
-            } else {
-                Log.d(TAG, "Successfully sent event: " + event.get("type"));
-            }
-        } else {
-            Log.w(TAG, "WebSocket not ready for event: " + event.get("type") +
-                  " (connected: " + isConnected + ", webSocket: " + (webSocket != null) + ")");
+            webSocket.send(json);
         }
     }
 
@@ -1111,21 +1195,17 @@ public class RealtimeRobotHelper {
      */
     public void startVoiceInput() {
         if (isRecording) {
-            Log.w(TAG, "Already recording");
             return;
         }
         if (!isConnected) {
-            Log.w(TAG, "Not connected; cannot start recording");
             return;
         }
         if (conversationState == ConversationState.RESPONDING) {
-            Log.w(TAG, "Assistant is speaking; defer recording start");
             return;
         }
 
         int bufferSize = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT);
         if (bufferSize == AudioRecord.ERROR || bufferSize == AudioRecord.ERROR_BAD_VALUE) {
-            Log.e(TAG, "Invalid buffer size");
             return;
         }
 
@@ -1143,7 +1223,6 @@ public class RealtimeRobotHelper {
             );
 
             if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED) {
-                Log.e(TAG, "AudioRecord initialization failed");
                 return;
             }
 
@@ -1154,20 +1233,10 @@ public class RealtimeRobotHelper {
                     audioManager.setSpeakerphoneOn(true);
                 }
                 int sessionId = audioRecord.getAudioSessionId();
-                if (AcousticEchoCanceler.isAvailable()) {
-                    echoCanceler = AcousticEchoCanceler.create(sessionId);
-                    if (echoCanceler != null) echoCanceler.setEnabled(true);
-                }
-                if (NoiseSuppressor.isAvailable()) {
-                    noiseSuppressor = NoiseSuppressor.create(sessionId);
-                    if (noiseSuppressor != null) noiseSuppressor.setEnabled(true);
-                }
-                if (AutomaticGainControl.isAvailable()) {
-                    automaticGainControl = AutomaticGainControl.create(sessionId);
-                    if (automaticGainControl != null) automaticGainControl.setEnabled(true);
-                }
+                if (AcousticEchoCanceler.isAvailable()) { echoCanceler = AcousticEchoCanceler.create(sessionId); if (echoCanceler != null) echoCanceler.setEnabled(true); }
+                if (NoiseSuppressor.isAvailable()) { noiseSuppressor = NoiseSuppressor.create(sessionId); if (noiseSuppressor != null) noiseSuppressor.setEnabled(true); }
+                if (AutomaticGainControl.isAvailable()) { automaticGainControl = AutomaticGainControl.create(sessionId); if (automaticGainControl != null) automaticGainControl.setEnabled(true); }
             } catch (Exception e) {
-                Log.w(TAG, "Audio effects init failed", e);
             }
 
             audioRecord.startRecording();
@@ -1188,8 +1257,6 @@ public class RealtimeRobotHelper {
                 int chunkBufferSize = samplesPerChunk * 2; // 2 bytes per sample for 16-bit
                 byte[] buffer = new byte[chunkBufferSize];
 
-                Log.d(TAG, "Recording thread started, chunk duration: " + AUDIO_CHUNK_DURATION_MS + "ms, buffer size: " + chunkBufferSize + " bytes");
-
                 long lastSendTime = System.currentTimeMillis();
 
                 while (isRecording && audioRecord != null) {
@@ -1204,7 +1271,6 @@ public class RealtimeRobotHelper {
                             if (bytesRead > 0) {
                                 totalBytesRead += bytesRead;
                             } else if (bytesRead < 0) {
-                                Log.e(TAG, "AudioRecord read error: " + bytesRead);
                                 return;
                             } else {
                                 // No data available, wait a bit
@@ -1231,14 +1297,9 @@ public class RealtimeRobotHelper {
 
                                         sendEvent(audioEvent);
                                         hasAudioSinceStart = true;
-
-                                        Log.v(TAG, "Sent audio chunk: " + finalBytesRead + " bytes");
                                     } catch (Exception e) {
-                                        Log.e(TAG, "Error sending audio chunk", e);
                                     }
                                 });
-                            } else {
-                                Log.v(TAG, "Assistant speaking - mic chunk dropped (" + finalBytesRead + " bytes)");
                             }
 
                             // Wait for next chunk time
@@ -1250,27 +1311,20 @@ public class RealtimeRobotHelper {
                             lastSendTime = System.currentTimeMillis();
                         }
                     } catch (InterruptedException e) {
-                        Log.d(TAG, "Recording thread interrupted");
                         break;
                     } catch (Exception e) {
-                        Log.e(TAG, "Error in recording thread", e);
                         break;
                     }
                 }
-
-                Log.d(TAG, "Recording thread finished");
             });
 
             recordingThread.start();
-            Log.d(TAG, "Voice input started");
 
         } catch (SecurityException e) {
-            Log.e(TAG, "Missing RECORD_AUDIO permission", e);
             if (responseCallback != null) {
                 responseCallback.onError("Missing microphone permission");
             }
         } catch (Exception e) {
-            Log.e(TAG, "Failed to start voice input", e);
             if (responseCallback != null) {
                 responseCallback.onError("Failed to start voice input: " + e.getMessage());
             }
@@ -1282,69 +1336,40 @@ public class RealtimeRobotHelper {
      */
     public void stopVoiceInput() {
         isRecording = false;
-
         if (recordingThread != null) {
-            try {
-                recordingThread.join(1000);
-            } catch (InterruptedException e) {
-                Log.e(TAG, "Recording thread interrupted", e);
-            }
+            try { recordingThread.join(1000); } catch (InterruptedException e) { }
             recordingThread = null;
         }
-
         if (audioRecord != null) {
-            try {
-                if (audioRecord.getState() == AudioRecord.STATE_INITIALIZED) {
-                    audioRecord.stop();
-                }
-                audioRecord.release();
-            } catch (Exception e) {
-                Log.e(TAG, "Error stopping AudioRecord", e);
-            }
+            try { if (audioRecord.getState() == AudioRecord.STATE_INITIALIZED) { audioRecord.stop(); } audioRecord.release(); } catch (Exception e) { }
             audioRecord = null;
         }
-
-        // Release audio effects and restore audio mode
         try {
             if (echoCanceler != null) { echoCanceler.setEnabled(false); echoCanceler.release(); echoCanceler = null; }
             if (noiseSuppressor != null) { noiseSuppressor.setEnabled(false); noiseSuppressor.release(); noiseSuppressor = null; }
             if (automaticGainControl != null) { automaticGainControl.setEnabled(false); automaticGainControl.release(); automaticGainControl = null; }
             if (audioManager != null) { audioManager.setMode(AudioManager.MODE_NORMAL); }
-        } catch (Exception e) {
-            Log.w(TAG, "Failed to release audio effects/mode", e);
-        }
-
-        // If a hard stop was requested, don't create a response
+        } catch (Exception e) { }
         if (stopRequested || conversationState == ConversationState.STOPPED) {
-            Log.d(TAG, "Voice input stopped without creating response (stop requested)");
             Map<String, Object> clearEvent = new HashMap<>();
             clearEvent.put("type", "input_audio_buffer.clear");
             sendEvent(clearEvent);
             conversationState = ConversationState.IDLE;
             return;
         }
-
-        // Only trigger response if we actually captured some audio
         if (hasAudioSinceStart) {
-            Log.d(TAG, "Stopping voice input, committing audio buffer");
             Map<String, Object> commitEvent = new HashMap<>();
             commitEvent.put("type", "input_audio_buffer.commit");
             sendEvent(commitEvent);
-
-            Log.d(TAG, "Audio buffer committed, scheduling response.create without blocking UI");
             executorService.execute(() -> {
-                try {
-                    Thread.sleep(100);
-                } catch (InterruptedException ignored) {}
-
+                try { Thread.sleep(100); } catch (InterruptedException ignored) {}
                 Map<String, Object> responseEvent = new HashMap<>();
                 responseEvent.put("type", "response.create");
+                applyDynamicResponseLimits(lastUserTranscript);
                 sendEvent(responseEvent);
                 conversationState = ConversationState.RESPONDING;
-                Log.d(TAG, "Voice input stopped and response.create event sent asynchronously");
             });
         } else {
-            Log.d(TAG, "No audio captured; clearing buffer without creating response");
             Map<String, Object> clearEvent = new HashMap<>();
             clearEvent.put("type", "input_audio_buffer.clear");
             sendEvent(clearEvent);
@@ -1356,7 +1381,6 @@ public class RealtimeRobotHelper {
      * Hard stop: cancel current/queued responses, stop playback, clear buffers.
      */
     public void stopConversation() {
-        Log.d(TAG, "Hard stop requested: canceling conversation and playback");
         stopRequested = true;
         // Stop mic properly without creating a response
         if (isRecording || audioRecord != null) {
@@ -1377,12 +1401,7 @@ public class RealtimeRobotHelper {
         stopAudioPlayback();
         isAssistantSpeaking = false;
         if (robotAPI != null && robotAPI.isKiWiServiceReady()) {
-            try {
-                robotAPI.stopTTS();
-                robotAPI.motionStop(true);
-            } catch (Exception e) {
-                Log.w(TAG, "Failed to stop robot TTS/motion", e);
-            }
+            try { robotAPI.stopTTS(); robotAPI.motionStop(true); } catch (Exception e) { }
         }
 
         conversationState = ConversationState.STOPPED;
@@ -1444,6 +1463,51 @@ public class RealtimeRobotHelper {
      */
     public void setResponseCallback(ResponseCallback callback) {
         this.responseCallback = callback;
+    }
+
+    /**
+     * Start a fresh conversation: clear server-side conversation and local buffers.
+     * Use before starting a new mic session to avoid carrying over context.
+     */
+    public void startNewConversation() {
+        // Stop any ongoing playback and input locally
+        try { stopAudioPlayback(); } catch (Exception ignored) {}
+        isAssistantSpeaking = false;
+        cancelInProgress = false;
+        conversationState = ConversationState.IDLE;
+
+        // Clear server buffers and conversation (best-effort)
+        Map<String, Object> cancel = new HashMap<>();
+        cancel.put("type", "response.cancel");
+        sendEvent(cancel);
+
+        Map<String, Object> clearInput = new HashMap<>();
+        clearInput.put("type", "input_audio_buffer.clear");
+        sendEvent(clearInput);
+
+        Map<String, Object> clearConv = new HashMap<>();
+        clearConv.put("type", "conversation.clear");
+        sendEvent(clearConv);
+
+        // Reset local state
+        try { transcriptBuffer.setLength(0); } catch (Exception ignored) {}
+        try { assistantTextBuffer.setLength(0); } catch (Exception ignored) {}
+        try { recentGestures.clear(); } catch (Exception ignored) {}
+        pendingExplicitGesture = null;
+        lastUserTranscript = "";
+        lastResponseStartMs = 0L;
+
+        // Reset lipsync state
+        try {
+            if (faceManager != null) {
+                faceManager.mouthOff();
+                faceManager.showCustomFace();
+            }
+        } catch (Exception ignored) {}
+        mouthIsOn = false;
+        lastMouthSpeed = -1L;
+        accumulatedSilenceMs = 0L;
+        lastMouthUpdateMs = 0L;
     }
 
     /**

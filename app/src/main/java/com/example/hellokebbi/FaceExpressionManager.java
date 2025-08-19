@@ -3,9 +3,13 @@ package com.example.hellokebbi;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.RemoteException;
 import android.util.Log;
 
 import com.nuwarobotics.service.agent.NuwaRobotAPI;
+import com.nuwarobotics.service.facecontrol.IonCompleteListener;
+import com.nuwarobotics.service.facecontrol.UnityFaceCallback;
+import com.nuwarobotics.service.facecontrol.utils.ServiceConnectListener;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -16,13 +20,13 @@ import java.util.concurrent.LinkedBlockingQueue;
  * Combines face display control, LED patterns, and facial animations
  */
 public class FaceExpressionManager {
-    private static final String TAG = "FaceExpressionManager";
-    
+    private static final String TAG = "HelloKebbi";
     private final NuwaRobotAPI robotAPI;
     private final Context context;
     private final Handler mainHandler;
     private final LinkedBlockingQueue<Expression> expressionQueue;
     private boolean isProcessing = false;
+    private volatile boolean faceVisible = false;
     
     // Face expression to motion mapping
     private final Map<String, FaceExpression> faceExpressions = new HashMap<>();
@@ -80,15 +84,24 @@ public class FaceExpressionManager {
         this.robotAPI = robotAPI;
         this.mainHandler = new Handler(Looper.getMainLooper());
         this.expressionQueue = new LinkedBlockingQueue<>();
-        
+
+        // Initialize Unity Face via NuwaRobotAPI (bind service and register callback)
+        try {
+            if (this.robotAPI != null) {
+                this.robotAPI.initFaceControl(context, context.getClass().getName(), faceConnectListener);
+            }
+        } catch (Exception ignored) {}
+
         initializeFaceExpressions();
         initializeLEDPatterns();
         startExpressionProcessor();
+
+        // Do not force-show face at init; will be shown on user action
     }
     
     private void initializeFaceExpressions() {
-        // Happy expressions
-        faceExpressions.put("happy", new FaceExpression("000_P5_HeadHappy01", true, 5000, false));
+        // Happy: keep face visible for a moment (set Unity key here if available)
+        faceExpressions.put("happy", new FaceExpression(null, true, 2000, false));
         faceExpressions.put("very_happy", new FaceExpression("000_P5_HeadHappy02", true, 5000, false));
         faceExpressions.put("laugh", new FaceExpression("666_PE_OperaFace", true, 5000, false));
         
@@ -102,14 +115,16 @@ public class FaceExpressionManager {
         
         // Other expressions
         faceExpressions.put("hide", new FaceExpression("000_P5_HeadHide_A", true, 3000, true));
-        faceExpressions.put("think", new FaceExpression("666_BA_TurnHead", true, 5000, false));
+        // Think: keep face visible for a moment (set Unity key here if available)
+        faceExpressions.put("think", new FaceExpression(null, true, 2000, false));
         faceExpressions.put("surprised", new FaceExpression("666_SA_Shocked", true, 5000, false));
         faceExpressions.put("angry", new FaceExpression("000_J3_MonkeyYellS", true, 5000, false));
         faceExpressions.put("grimace", new FaceExpression("001_J1_Grimace", true, 5000, false));
         
         // Face-specific animations from motion list
         faceExpressions.put("shrink", new FaceExpression("666_PE_Shrink", true, 5000, false));
-        faceExpressions.put("fear", new FaceExpression("666_EM_Fear01", true, 5000, false));
+        // Remove body-motion IDs from face expressions until proper Unity keys are provided
+        faceExpressions.put("fear", new FaceExpression(null, true, 2000, false));
         faceExpressions.put("disdain", new FaceExpression("666_EM_Disdain", true, 5000, false));
         faceExpressions.put("curse", new FaceExpression("666_EM_Curse", true, 5000, false));
         
@@ -141,7 +156,6 @@ public class FaceExpressionManager {
         try {
             expressionQueue.put(new Expression(expressionName, onComplete));
         } catch (InterruptedException e) {
-            Log.e(TAG, "Failed to queue expression", e);
         }
     }
     
@@ -157,7 +171,6 @@ public class FaceExpressionManager {
                     processExpression(expression);
                     isProcessing = false;
                 } catch (InterruptedException e) {
-                    Log.e(TAG, "Expression processor interrupted", e);
                     break;
                 }
             }
@@ -165,9 +178,12 @@ public class FaceExpressionManager {
     }
     
     private void processExpression(Expression expression) {
+        Log.i(TAG, expression.name + " start");
         FaceExpression faceExp = faceExpressions.get(expression.name);
         if (faceExp == null) {
-            Log.w(TAG, "Unknown expression: " + expression.name);
+            // Unknown expression: keep face visible and ignore gracefully
+            ensureFaceVisible();
+            Log.i(TAG, expression.name + " ignored");
             if (expression.onComplete != null) {
                 mainHandler.post(expression.onComplete);
             }
@@ -180,51 +196,46 @@ public class FaceExpressionManager {
             applyLEDPattern(ledPattern);
         }
         
-        // Show/hide window as needed
-        if (robotAPI != null && robotAPI.isKiWiServiceReady()) {
-            try {
-                if (faceExp.showWindow) {
-                    // Show window on robot face
-                    robotAPI.showWindow(true); // true = show on robot face
-                } else if (expression.name.equals("hide_face")) {
-                    robotAPI.hideWindow(true);
-                }
-                
-                // Play motion if specified
-                if (faceExp.motionName != null) {
-                    robotAPI.motionPlay(faceExp.motionName, true);
-                    Log.d(TAG, "Playing face expression: " + expression.name + " -> " + faceExp.motionName);
-                }
-                
-                // Wait for duration
-                if (faceExp.duration > 0) {
-                    Thread.sleep(faceExp.duration);
-                }
-                
-                // Auto hide if needed (commented out to keep face visible)
-                // if (faceExp.autoHide) {
-                //     robotAPI.hideWindow(true);
-                // }
-                
-            } catch (Exception e) {
-                Log.e(TAG, "Error showing expression", e);
+        // Use Unity face APIs
+        try {
+            if (faceExp.showWindow && robotAPI != null) {
+                ensureFaceVisible();
+            } else if (expression.name.equals("hide_face")) {
+                hideFace();
             }
+
+            if (faceExp.motionName != null) {
+                Log.i(TAG, faceExp.motionName + " start");
+                IonCompleteListener.Stub listener = new IonCompleteListener.Stub() {
+                    @Override
+                    public void onComplete(String s) throws RemoteException {
+                        Log.i(TAG, faceExp.motionName + " success");
+                        ensureFaceVisible();
+                    }
+                };
+                if (robotAPI != null) robotAPI.UnityFaceManager().playMotion(faceExp.motionName, listener);
+            }
+
+            // If no motion key defined, honor duration as a simple delay
+            if (faceExp.motionName == null && faceExp.duration > 0) {
+                Thread.sleep(faceExp.duration);
+            }
+
+        } catch (Exception e) {
+            Log.e(TAG, expression.name + " failure: " + e.getMessage());
         }
         
         // Run completion callback
         if (expression.onComplete != null) {
             mainHandler.post(expression.onComplete);
         }
+        Log.i(TAG, expression.name + " success");
     }
     
     /**
      * Apply LED pattern for expression
      */
     private void applyLEDPattern(LEDPattern pattern) {
-        // Note: The SDK doesn't provide direct LED color control
-        // This is a placeholder for future implementation
-        // You might need to use system commands or additional APIs
-        Log.d(TAG, "LED pattern: color=" + pattern.color + ", blinks=" + pattern.blinkCount);
     }
     
     /**
@@ -247,29 +258,42 @@ public class FaceExpressionManager {
      * Show face with custom content
      */
     public void showCustomFace() {
-        if (robotAPI != null && robotAPI.isKiWiServiceReady()) {
-            try {
-                // Show window on face
-                robotAPI.showWindow(true);
-                Log.d(TAG, "Showing custom face window");
-            } catch (Exception e) {
-                Log.e(TAG, "Error showing custom face", e);
-            }
-        }
+        ensureFaceVisible();
     }
     
     /**
      * Hide face display
      */
     public void hideFace() {
-        if (robotAPI != null && robotAPI.isKiWiServiceReady()) {
+        try { if (robotAPI != null) { robotAPI.UnityFaceManager().hideUnity(); faceVisible = false; } } catch (Exception ignored) {}
+    }
+
+    // Speech-driven mouth control
+    public void mouthOn(long speed) { try { if (robotAPI != null) robotAPI.UnityFaceManager().mouthOn(speed); } catch (Exception ignored) {} }
+    public void mouthOff() { try { if (robotAPI != null) robotAPI.UnityFaceManager().mouthOff(); } catch (Exception ignored) {} }
+
+    // Face control service connection and callback
+    private final ServiceConnectListener faceConnectListener = new ServiceConnectListener() {
+        @Override
+        public void onConnectChanged(android.content.ComponentName componentName, boolean connected) {
+            Log.i(TAG, "Face service connected=" + connected);
             try {
-                robotAPI.hideWindow(true);
-                Log.d(TAG, "Hiding face window");
-            } catch (Exception e) {
-                Log.e(TAG, "Error hiding face", e);
-            }
+                if (connected && robotAPI != null) {
+                    robotAPI.UnityFaceManager().registerCallback(unityCallback);
+                }
+            } catch (Exception ignored) {}
         }
+    };
+
+    private final UnityFaceCallback unityCallback = new UnityFaceCallback() { };
+
+    private void ensureFaceVisible() {
+        try {
+            if (!faceVisible && robotAPI != null) {
+                robotAPI.UnityFaceManager().showUnity();
+                faceVisible = true;
+            }
+        } catch (Exception ignored) {}
     }
     
     /**
