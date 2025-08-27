@@ -129,9 +129,9 @@ public class MotionAdapter extends RecyclerView.Adapter<MotionAdapter.MotionView
                 Thread.sleep(100); // Small delay to ensure stop completes
             }
 
-            // Play the new motion with autoFadeIn enabled for facial animations
+            // Play the new motion without auto fade-in to avoid overlaying system face
             Log.i(TAG, motionName + " start");
-            mRobot.motionPlay(motionName, true);
+            mRobot.motionPlay(motionName, false);
             Log.i(TAG, motionName + " success");
 
             // Update currently playing motion

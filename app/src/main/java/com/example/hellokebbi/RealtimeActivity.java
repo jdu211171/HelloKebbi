@@ -197,13 +197,21 @@ public class RealtimeActivity extends AppCompatActivity {
                 public void onStopOfMotionPlay(String motion) {}
                 @Override
                 public void onCompleteOfMotionPlay(String motion) {
-                    runOnUiThread(() -> statusText.setText("Motion complete: " + motion));
+                    runOnUiThread(() -> {
+                        statusText.setText("Motion complete: " + motion);
+                        try { if (mRobot != null) mRobot.hideWindow(true); } catch (Exception ignored) {}
+                        try { UnityFaceManager.getInstance().showUnity(); } catch (Exception ignored) {}
+                    });
                 }
                 @Override
                 public void onPlayBackOfMotionPlay(String motion) {}
                 @Override
                 public void onErrorOfMotionPlay(int errorCode) {
-                    runOnUiThread(() -> statusText.setText("Motion error: " + errorCode));
+                    runOnUiThread(() -> {
+                        statusText.setText("Motion error: " + errorCode);
+                        try { if (mRobot != null) mRobot.hideWindow(true); } catch (Exception ignored) {}
+                        try { UnityFaceManager.getInstance().showUnity(); } catch (Exception ignored) {}
+                    });
                 }
                 @Override
                 public void onPrepareMotion(boolean isPrepared, String motion, float duration) {}

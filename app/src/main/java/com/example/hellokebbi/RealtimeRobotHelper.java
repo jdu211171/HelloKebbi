@@ -1144,7 +1144,8 @@ public class RealtimeRobotHelper {
         if (robotAPI != null && robotAPI.isKiWiServiceReady()) {
             try {
                 Log.i(TAG, robotMotion + " start");
-                robotAPI.motionPlay(robotMotion, true);
+                // Use non-fade-in to avoid system face overlay persisting
+                robotAPI.motionPlay(robotMotion, false);
                 Log.i(TAG, robotMotion + " success");
             } catch (Exception e) {
                 Log.e(TAG, robotMotion + " failure: " + e.getMessage());

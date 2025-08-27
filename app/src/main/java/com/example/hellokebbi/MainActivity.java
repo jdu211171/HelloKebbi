@@ -167,8 +167,8 @@ public class MainActivity extends AppCompatActivity {
                 @Override
                 public void onCompleteOfMotionPlay(String motion) {
                     runOnUiThread(() -> statusText.setText("Motion complete: " + motion));
-                    
-                    // Keep Unity face visible
+                    // Ensure system overlay face is hidden and Unity face is shown
+                    try { if (mRobot != null) mRobot.hideWindow(true); } catch (Exception ignored) {}
                     try { UnityFaceManager.getInstance().showUnity(); } catch (Exception ignored) {}
                 }
 
@@ -178,8 +178,8 @@ public class MainActivity extends AppCompatActivity {
                 @Override
                 public void onErrorOfMotionPlay(int errorCode) {
                     runOnUiThread(() -> statusText.setText("Motion error: " + errorCode));
-                    
-                    // Keep Unity face visible
+                    // Ensure system overlay face is hidden and Unity face is shown
+                    try { if (mRobot != null) mRobot.hideWindow(true); } catch (Exception ignored) {}
                     try { UnityFaceManager.getInstance().showUnity(); } catch (Exception ignored) {}
                 }
 

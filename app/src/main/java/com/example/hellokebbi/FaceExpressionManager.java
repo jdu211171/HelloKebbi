@@ -27,6 +27,7 @@ public class FaceExpressionManager {
     private final LinkedBlockingQueue<Expression> expressionQueue;
     private boolean isProcessing = false;
     private volatile boolean faceVisible = false;
+    private Runnable pendingShowRunnable = null;
     
     // Face expression to motion mapping
     private final Map<String, FaceExpression> faceExpressions = new HashMap<>();
@@ -251,7 +252,45 @@ public class FaceExpressionManager {
         }
     };
 
-    private final UnityFaceCallback unityCallback = new UnityFaceCallback() { };
+    private final UnityFaceCallback unityCallback = new UnityFaceCallback() {
+        @Override public void on_touch_left_eye() { onFaceTapped(); }
+        @Override public void on_touch_right_eye() { onFaceTapped(); }
+        @Override public void on_touch_nose() { onFaceTapped(); }
+        @Override public void on_touch_mouth() { onFaceTapped(); }
+        @Override public void on_touch_head() { onFaceTapped(); }
+        @Override public void on_touch_left_edge() { onFaceTapped(); }
+        @Override public void on_touch_right_edge() { onFaceTapped(); }
+        @Override public void on_touch_bottom() { onFaceTapped(); }
+    };
+
+    private void onFaceTapped() {
+        // Show application UI for 5 seconds by hiding Unity face, then restore
+        temporarilyShowAppFor(5000);
+    }
+
+    public void temporarilyShowAppFor(long durationMs) {
+        mainHandler.post(() -> {
+            try {
+                if (robotAPI != null) {
+                    robotAPI.UnityFaceManager().hideUnity();
+                    faceVisible = false;
+                }
+            } catch (Exception ignored) {}
+
+            if (pendingShowRunnable != null) {
+                mainHandler.removeCallbacks(pendingShowRunnable);
+            }
+            pendingShowRunnable = () -> {
+                try {
+                    if (robotAPI != null) {
+                        robotAPI.UnityFaceManager().showUnity();
+                        faceVisible = true;
+                    }
+                } catch (Exception ignored) {}
+            };
+            mainHandler.postDelayed(pendingShowRunnable, Math.max(0, durationMs));
+        });
+    }
 
     private void ensureFaceVisible() {
         try {
